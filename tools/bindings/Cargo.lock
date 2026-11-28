@@ -36,7 +36,7 @@ dependencies = [
 [[package]]
 name = "windows-bindgen"
 version = "0.101.0"
-source = "git+https://github.com/microsoft/windows-rs?rev=c614bab27346#c614bab2734627db1944fa18859a542b9dea7156"
+source = "git+https://github.com/microsoft/windows-rs?rev=bba0bd33e5e8#bba0bd33e5e89bcd21ff896cf936fa13de7a3896"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -47,9 +47,9 @@ dependencies = [
 [[package]]
 name = "windows-default"
 version = "0.101.0"
-source = "git+https://github.com/microsoft/windows-rs?rev=c614bab27346#c614bab2734627db1944fa18859a542b9dea7156"
+source = "git+https://github.com/microsoft/windows-rs?rev=bba0bd33e5e8#bba0bd33e5e89bcd21ff896cf936fa13de7a3896"
 
 [[package]]
 name = "windows-metadata"
 version = "0.101.0"
-source = "git+https://github.com/microsoft/windows-rs?rev=c614bab27346#c614bab2734627db1944fa18859a542b9dea7156"
+source = "git+https://github.com/microsoft/windows-rs?rev=bba0bd33e5e8#bba0bd33e5e89bcd21ff896cf936fa13de7a3896"

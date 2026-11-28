@@ -6,4 +6,4 @@ publish = false
 
 [dependencies]
 # Experiment: unreleased 0.101 from windows-rs master.
-windows-bindgen = { git = "https://github.com/microsoft/windows-rs", rev = "c614bab27346" }
+windows-bindgen = { git = "https://github.com/microsoft/windows-rs", rev = "bba0bd33e5e8" }
