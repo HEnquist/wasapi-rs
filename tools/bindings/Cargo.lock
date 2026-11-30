@@ -36,7 +36,8 @@ dependencies = [
 [[package]]
 name = "windows-bindgen"
 version = "0.101.0"
-source = "git+https://github.com/microsoft/windows-rs?rev=bba0bd33e5e8#bba0bd33e5e89bcd21ff896cf936fa13de7a3896"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f109ab89c2a5dfd41c6daec79450f8e65c0fc8995e5d6ab3251115329e570e13"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -47,9 +48,11 @@ dependencies = [
 [[package]]
 name = "windows-default"
 version = "0.101.0"
-source = "git+https://github.com/microsoft/windows-rs?rev=bba0bd33e5e8#bba0bd33e5e89bcd21ff896cf936fa13de7a3896"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "086d04809212e8084a3736b19de1c1a9bcd30fbf834eb71375e1f1417201a8ea"
 
 [[package]]
 name = "windows-metadata"
 version = "0.101.0"
-source = "git+https://github.com/microsoft/windows-rs?rev=bba0bd33e5e8#bba0bd33e5e89bcd21ff896cf936fa13de7a3896"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b06b04dbee535e647455a4c3c13084db6bccd737b0ba53c2a4909c979f80cc6a"

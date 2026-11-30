@@ -5,5 +5,4 @@ edition = "2024"
 publish = false
 
 [dependencies]
-# Experiment: unreleased 0.101 from windows-rs master.
-windows-bindgen = { git = "https://github.com/microsoft/windows-rs", rev = "bba0bd33e5e8" }
+windows-bindgen = "0.101"
