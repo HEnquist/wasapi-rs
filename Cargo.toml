@@ -2,7 +2,7 @@
 name = "wasapi"
 version = "0.28.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.85"
 authors = ["HEnquist <henrik.enquist@gmail.com>"]
 description = "Bindings for the Wasapi API on Windows"
 license = "MIT"
