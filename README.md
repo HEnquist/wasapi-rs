@@ -89,7 +89,7 @@ Set `WASAPI_REQUIRE_DEVICE` to turn those skips into failures, which is what CI 
 
 ## Minimum supported Rust version
 
-The library requires Rust 1.95, and uses edition 2024.
+The library requires Rust 1.85, and uses edition 2024.
 The minimum is set by the `windows-core` crate.
 
 ## Included examples
