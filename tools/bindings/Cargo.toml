@@ -5,4 +5,4 @@ edition = "2024"
 publish = false
 
 [dependencies]
-windows-bindgen = "0.100.0"
+windows-bindgen = "0.101"
