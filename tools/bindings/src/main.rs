@@ -43,4 +43,16 @@ fn main() {
         .full()
         .implements(["Windows.Win32.IActivateAudioInterfaceCompletionHandler"])
         .write();
+
+    // The playsine_winrt example finds its device through WinRT.
+    windows_bindgen::builder()
+        .input_default()
+        .output(
+            repo_root()
+                .join("examples")
+                .join("playsine_winrt")
+                .join("bindings.rs"),
+        )
+        .filter_file(tools.join("filters_example_winrt.txt"))
+        .write();
 }

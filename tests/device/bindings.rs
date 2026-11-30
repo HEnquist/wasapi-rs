@@ -415,6 +415,8 @@ pub const DEVINTERFACE_AUDIO_RENDER: windows_core::GUID =
     windows_core::GUID::from_u128(0xe6327cad_dcec_4949_ae8a_991e976a79d2);
 pub type DOUBLE = f64;
 pub type DWORD = u32;
+pub const ERROR_FILE_NOT_FOUND: i32 = 2;
+pub const FACILITY_WIN32: i32 = 7;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FILETIME {
