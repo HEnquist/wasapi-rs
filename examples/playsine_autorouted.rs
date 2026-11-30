@@ -48,8 +48,8 @@ fn main() {
         for frame in data.chunks_exact_mut(blockalign) {
             let sample = (0.1 * phase.sin()) as f32;
             phase = (phase + delta_phase) % (2.0 * PI);
-            for value in frame.chunks_exact_mut(4) {
-                value.copy_from_slice(&sample.to_le_bytes());
+            for value in frame.as_chunks_mut::<4>().0 {
+                *value = sample.to_le_bytes();
             }
         }
         render_client.write_to_device(&data, None)
