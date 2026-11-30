@@ -28,6 +28,29 @@ pub unsafe fn CloseHandle(hobject: HANDLE) -> windows_core::BOOL {
     unsafe { CloseHandle(hobject) }
 }
 #[inline]
+pub unsafe fn CoCreateInstance<P1, T>(
+    rclsid: *const IID,
+    punkouter: P1,
+    dwclscontext: DWORD,
+) -> windows_core::Result<T>
+where
+    P1: windows_core::Param<LPUNKNOWN>,
+    T: windows_core::Interface,
+{
+    windows_core::link!("ole32.dll" "system" fn CoCreateInstance(rclsid : *const IID, punkouter : *mut core::ffi::c_void, dwclscontext : DWORD, riid : *const IID, ppv : *mut LPVOID) -> windows_core::HRESULT);
+    let mut result__ = core::ptr::null_mut();
+    unsafe {
+        CoCreateInstance(
+            rclsid,
+            punkouter.param().abi(),
+            dwclscontext,
+            &T::IID,
+            &mut result__,
+        )
+        .and_then(|| windows_core::imp::from_abi(result__))
+    }
+}
+#[inline]
 pub unsafe fn CreateEventW<P3>(
     lpeventattributes: Option<LPSECURITY_ATTRIBUTES>,
     bmanualreset: bool,
@@ -63,6 +86,15 @@ pub unsafe fn WaitForMultipleObjects(
     unsafe { WaitForMultipleObjects(ncount, lphandles, bwaitall.into(), dwmilliseconds) }
 }
 pub type AUDCLNT_SHAREMODE = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct AUDIO_EFFECT {
+    pub id: windows_core::GUID,
+    pub canSetState: windows_core::BOOL,
+    pub state: AUDIO_EFFECT_STATE,
+}
+pub type AUDIO_EFFECT_STATE = i32;
+pub type AudioSessionState = i32;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BLOB {
@@ -415,6 +447,8 @@ pub const DEVINTERFACE_AUDIO_RENDER: windows_core::GUID =
     windows_core::GUID::from_u128(0xe6327cad_dcec_4949_ae8a_991e976a79d2);
 pub type DOUBLE = f64;
 pub type DWORD = u32;
+pub type EDataFlow = i32;
+pub type ERole = i32;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FILETIME {
@@ -423,6 +457,36 @@ pub struct FILETIME {
 }
 pub type FLOAT = f32;
 pub type HANDLE = *mut core::ffi::c_void;
+windows_core::imp::define_interface!(
+    IAcousticEchoCancellationControl,
+    IAcousticEchoCancellationControl_Vtbl,
+    0xf4ae25b5_aaa3_437d_b6b3_dbbe2d0e9549
+);
+windows_core::imp::interface_hierarchy!(IAcousticEchoCancellationControl, windows_core::IUnknown);
+impl IAcousticEchoCancellationControl {
+    pub unsafe fn SetEchoCancellationRenderEndpoint<P0>(
+        &self,
+        endpointid: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetEchoCancellationRenderEndpoint)(
+                windows_core::Interface::as_raw(self),
+                endpointid.param().abi(),
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAcousticEchoCancellationControl_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub SetEchoCancellationRenderEndpoint: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+    ) -> windows_core::HRESULT,
+}
 windows_core::imp::define_interface!(
     IActivateAudioInterfaceAsyncOperation,
     IActivateAudioInterfaceAsyncOperation_Vtbl,
@@ -523,6 +587,78 @@ impl IActivateAudioInterfaceCompletionHandler_Vtbl {
     }
 }
 impl windows_core::RuntimeName for IActivateAudioInterfaceCompletionHandler {}
+windows_core::imp::define_interface!(
+    IAgileObject,
+    IAgileObject_Vtbl,
+    0x94ea2b94_e9cc_49e0_c0ff_ee64ca8f5b90
+);
+windows_core::imp::interface_hierarchy!(IAgileObject, windows_core::IUnknown);
+#[repr(C)]
+pub struct IAgileObject_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IAudioCaptureClient,
+    IAudioCaptureClient_Vtbl,
+    0xc8adbd64_e71e_48a0_a4de_185c395cd317
+);
+windows_core::imp::interface_hierarchy!(IAudioCaptureClient, windows_core::IUnknown);
+impl IAudioCaptureClient {
+    pub unsafe fn GetBuffer(
+        &self,
+        ppdata: *mut *mut BYTE,
+        pnumframestoread: *mut UINT32,
+        pdwflags: *mut DWORD,
+        pu64deviceposition: Option<*mut UINT64>,
+        pu64qpcposition: Option<*mut UINT64>,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetBuffer)(
+                windows_core::Interface::as_raw(self),
+                ppdata as _,
+                pnumframestoread as _,
+                pdwflags as _,
+                pu64deviceposition.unwrap_or(core::mem::zeroed()) as _,
+                pu64qpcposition.unwrap_or(core::mem::zeroed()) as _,
+            )
+        }
+    }
+    pub unsafe fn ReleaseBuffer(&self, numframesread: UINT32) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).ReleaseBuffer)(
+                windows_core::Interface::as_raw(self),
+                numframesread,
+            )
+        }
+    }
+    pub unsafe fn GetNextPacketSize(
+        &self,
+        pnumframesinnextpacket: *mut UINT32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetNextPacketSize)(
+                windows_core::Interface::as_raw(self),
+                pnumframesinnextpacket as _,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioCaptureClient_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetBuffer: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut BYTE,
+        *mut UINT32,
+        *mut DWORD,
+        *mut UINT64,
+        *mut UINT64,
+    ) -> windows_core::HRESULT,
+    pub ReleaseBuffer:
+        unsafe extern "system" fn(*mut core::ffi::c_void, UINT32) -> windows_core::HRESULT,
+    pub GetNextPacketSize:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut UINT32) -> windows_core::HRESULT,
+}
 windows_core::imp::define_interface!(
     IAudioClient,
     IAudioClient_Vtbl,
@@ -816,6 +952,160 @@ pub struct IAudioClient3_Vtbl {
     ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
+    IAudioClock,
+    IAudioClock_Vtbl,
+    0xcd63314f_3fba_4a1b_812c_ef96358728e7
+);
+windows_core::imp::interface_hierarchy!(IAudioClock, windows_core::IUnknown);
+impl IAudioClock {
+    pub unsafe fn GetFrequency(&self, pu64frequency: *mut UINT64) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetFrequency)(
+                windows_core::Interface::as_raw(self),
+                pu64frequency as _,
+            )
+        }
+    }
+    pub unsafe fn GetPosition(
+        &self,
+        pu64position: *mut UINT64,
+        pu64qpcposition: Option<*mut UINT64>,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetPosition)(
+                windows_core::Interface::as_raw(self),
+                pu64position as _,
+                pu64qpcposition.unwrap_or(core::mem::zeroed()) as _,
+            )
+        }
+    }
+    pub unsafe fn GetCharacteristics(
+        &self,
+        pdwcharacteristics: *mut DWORD,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetCharacteristics)(
+                windows_core::Interface::as_raw(self),
+                pdwcharacteristics as _,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioClock_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetFrequency:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut UINT64) -> windows_core::HRESULT,
+    pub GetPosition: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut UINT64,
+        *mut UINT64,
+    ) -> windows_core::HRESULT,
+    pub GetCharacteristics:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut DWORD) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAudioEffectsChangedNotificationClient,
+    IAudioEffectsChangedNotificationClient_Vtbl,
+    0xa5ded44f_3c5d_4b2b_bd1e_5dc1ee20bbf6
+);
+windows_core::imp::interface_hierarchy!(
+    IAudioEffectsChangedNotificationClient,
+    windows_core::IUnknown
+);
+#[repr(C)]
+pub struct IAudioEffectsChangedNotificationClient_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    OnAudioEffectsChanged: usize,
+}
+windows_core::imp::define_interface!(
+    IAudioEffectsManager,
+    IAudioEffectsManager_Vtbl,
+    0x4460b3ae_4b44_4527_8676_7548a8acd260
+);
+windows_core::imp::interface_hierarchy!(IAudioEffectsManager, windows_core::IUnknown);
+impl IAudioEffectsManager {
+    pub unsafe fn RegisterAudioEffectsChangedNotificationCallback<P0>(
+        &self,
+        client: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IAudioEffectsChangedNotificationClient>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).RegisterAudioEffectsChangedNotificationCallback)(
+                windows_core::Interface::as_raw(self),
+                client.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn UnregisterAudioEffectsChangedNotificationCallback<P0>(
+        &self,
+        client: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IAudioEffectsChangedNotificationClient>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self)
+                .UnregisterAudioEffectsChangedNotificationCallback)(
+                windows_core::Interface::as_raw(self),
+                client.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn GetAudioEffects(
+        &self,
+        effects: *mut *mut AUDIO_EFFECT,
+        numeffects: *mut UINT32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetAudioEffects)(
+                windows_core::Interface::as_raw(self),
+                effects as _,
+                numeffects as _,
+            )
+        }
+    }
+    pub unsafe fn SetAudioEffectState(
+        &self,
+        effectid: windows_core::GUID,
+        state: AUDIO_EFFECT_STATE,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetAudioEffectState)(
+                windows_core::Interface::as_raw(self),
+                effectid,
+                state,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioEffectsManager_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub RegisterAudioEffectsChangedNotificationCallback:
+        unsafe extern "system" fn(
+            *mut core::ffi::c_void,
+            *mut core::ffi::c_void,
+        ) -> windows_core::HRESULT,
+    pub UnregisterAudioEffectsChangedNotificationCallback:
+        unsafe extern "system" fn(
+            *mut core::ffi::c_void,
+            *mut core::ffi::c_void,
+        ) -> windows_core::HRESULT,
+    pub GetAudioEffects: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut AUDIO_EFFECT,
+        *mut UINT32,
+    ) -> windows_core::HRESULT,
+    pub SetAudioEffectState: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::GUID,
+        AUDIO_EFFECT_STATE,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
     IAudioEndpointVolume,
     IAudioEndpointVolume_Vtbl,
     0x5cdf2c82_841e_4546_9722_0cf74078229a
@@ -1099,6 +1389,523 @@ pub struct IAudioEndpointVolumeCallback_Vtbl {
     OnNotify: usize,
 }
 windows_core::imp::define_interface!(
+    IAudioMeterInformation,
+    IAudioMeterInformation_Vtbl,
+    0xc02216f6_8c67_4b5b_9d00_d008e73e0064
+);
+windows_core::imp::interface_hierarchy!(IAudioMeterInformation, windows_core::IUnknown);
+impl IAudioMeterInformation {
+    pub unsafe fn GetPeakValue(&self, pfpeak: *mut f32) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetPeakValue)(
+                windows_core::Interface::as_raw(self),
+                pfpeak as _,
+            )
+        }
+    }
+    pub unsafe fn GetMeteringChannelCount(
+        &self,
+        pnchannelcount: *mut UINT,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetMeteringChannelCount)(
+                windows_core::Interface::as_raw(self),
+                pnchannelcount as _,
+            )
+        }
+    }
+    pub unsafe fn GetChannelsPeakValues(
+        &self,
+        u32channelcount: UINT32,
+        afpeakvalues: *mut f32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetChannelsPeakValues)(
+                windows_core::Interface::as_raw(self),
+                u32channelcount,
+                afpeakvalues as _,
+            )
+        }
+    }
+    pub unsafe fn QueryHardwareSupport(
+        &self,
+        pdwhardwaresupportmask: *mut DWORD,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).QueryHardwareSupport)(
+                windows_core::Interface::as_raw(self),
+                pdwhardwaresupportmask as _,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioMeterInformation_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetPeakValue:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut f32) -> windows_core::HRESULT,
+    pub GetMeteringChannelCount:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut UINT) -> windows_core::HRESULT,
+    pub GetChannelsPeakValues: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        UINT32,
+        *mut f32,
+    ) -> windows_core::HRESULT,
+    pub QueryHardwareSupport:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut DWORD) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAudioRenderClient,
+    IAudioRenderClient_Vtbl,
+    0xf294acfc_3146_4483_a7bf_addca7c260e2
+);
+windows_core::imp::interface_hierarchy!(IAudioRenderClient, windows_core::IUnknown);
+impl IAudioRenderClient {
+    pub unsafe fn GetBuffer(
+        &self,
+        numframesrequested: UINT32,
+        ppdata: *mut *mut BYTE,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetBuffer)(
+                windows_core::Interface::as_raw(self),
+                numframesrequested,
+                ppdata as _,
+            )
+        }
+    }
+    pub unsafe fn ReleaseBuffer(
+        &self,
+        numframeswritten: UINT32,
+        dwflags: DWORD,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).ReleaseBuffer)(
+                windows_core::Interface::as_raw(self),
+                numframeswritten,
+                dwflags,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioRenderClient_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetBuffer: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        UINT32,
+        *mut *mut BYTE,
+    ) -> windows_core::HRESULT,
+    pub ReleaseBuffer:
+        unsafe extern "system" fn(*mut core::ffi::c_void, UINT32, DWORD) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAudioSessionControl,
+    IAudioSessionControl_Vtbl,
+    0xf4b1a599_7266_4319_a8ca_e70acb11e8cd
+);
+windows_core::imp::interface_hierarchy!(IAudioSessionControl, windows_core::IUnknown);
+impl IAudioSessionControl {
+    pub unsafe fn GetState(&self, pretval: *mut AudioSessionState) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetState)(
+                windows_core::Interface::as_raw(self),
+                pretval as _,
+            )
+        }
+    }
+    pub unsafe fn GetDisplayName(
+        &self,
+        pretval: *mut windows_core::PWSTR,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetDisplayName)(
+                windows_core::Interface::as_raw(self),
+                pretval as _,
+            )
+        }
+    }
+    pub unsafe fn SetDisplayName<P0>(
+        &self,
+        value: P0,
+        eventcontext: LPCGUID,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetDisplayName)(
+                windows_core::Interface::as_raw(self),
+                value.param().abi(),
+                eventcontext,
+            )
+        }
+    }
+    pub unsafe fn GetIconPath(&self, pretval: *mut windows_core::PWSTR) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetIconPath)(
+                windows_core::Interface::as_raw(self),
+                pretval as _,
+            )
+        }
+    }
+    pub unsafe fn SetIconPath<P0>(&self, value: P0, eventcontext: LPCGUID) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetIconPath)(
+                windows_core::Interface::as_raw(self),
+                value.param().abi(),
+                eventcontext,
+            )
+        }
+    }
+    pub unsafe fn GetGroupingParam(
+        &self,
+        pretval: *mut windows_core::GUID,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetGroupingParam)(
+                windows_core::Interface::as_raw(self),
+                pretval as _,
+            )
+        }
+    }
+    pub unsafe fn SetGroupingParam(
+        &self,
+        r#override: LPCGUID,
+        eventcontext: LPCGUID,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetGroupingParam)(
+                windows_core::Interface::as_raw(self),
+                r#override,
+                eventcontext,
+            )
+        }
+    }
+    pub unsafe fn RegisterAudioSessionNotification<P0>(
+        &self,
+        newnotifications: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IAudioSessionEvents>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).RegisterAudioSessionNotification)(
+                windows_core::Interface::as_raw(self),
+                newnotifications.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn UnregisterAudioSessionNotification<P0>(
+        &self,
+        newnotifications: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IAudioSessionEvents>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).UnregisterAudioSessionNotification)(
+                windows_core::Interface::as_raw(self),
+                newnotifications.param().abi(),
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioSessionControl_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetState: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut AudioSessionState,
+    ) -> windows_core::HRESULT,
+    pub GetDisplayName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::PWSTR,
+    ) -> windows_core::HRESULT,
+    pub SetDisplayName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+        LPCGUID,
+    ) -> windows_core::HRESULT,
+    pub GetIconPath: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::PWSTR,
+    ) -> windows_core::HRESULT,
+    pub SetIconPath: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+        LPCGUID,
+    ) -> windows_core::HRESULT,
+    pub GetGroupingParam: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::GUID,
+    ) -> windows_core::HRESULT,
+    pub SetGroupingParam: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        LPCGUID,
+        LPCGUID,
+    ) -> windows_core::HRESULT,
+    pub RegisterAudioSessionNotification: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub UnregisterAudioSessionNotification: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAudioSessionEnumerator,
+    IAudioSessionEnumerator_Vtbl,
+    0xe2f5bb11_0570_40ca_acdd_3aa01277dee8
+);
+windows_core::imp::interface_hierarchy!(IAudioSessionEnumerator, windows_core::IUnknown);
+impl IAudioSessionEnumerator {
+    pub unsafe fn GetCount(&self, sessioncount: *mut i32) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetCount)(
+                windows_core::Interface::as_raw(self),
+                sessioncount as _,
+            )
+        }
+    }
+    pub unsafe fn GetSession(
+        &self,
+        sessioncount: i32,
+        session: *mut Option<IAudioSessionControl>,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetSession)(
+                windows_core::Interface::as_raw(self),
+                sessioncount,
+                session as _,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioSessionEnumerator_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetCount:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut i32) -> windows_core::HRESULT,
+    pub GetSession: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        i32,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAudioSessionEvents,
+    IAudioSessionEvents_Vtbl,
+    0x24918acc_64b3_37c1_8ca9_74a66e9957a8
+);
+windows_core::imp::interface_hierarchy!(IAudioSessionEvents, windows_core::IUnknown);
+#[repr(C)]
+pub struct IAudioSessionEvents_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    OnDisplayNameChanged: usize,
+    OnIconPathChanged: usize,
+    OnSimpleVolumeChanged: usize,
+    OnChannelVolumeChanged: usize,
+    OnGroupingParamChanged: usize,
+    OnStateChanged: usize,
+    OnSessionDisconnected: usize,
+}
+windows_core::imp::define_interface!(
+    IAudioSessionManager,
+    IAudioSessionManager_Vtbl,
+    0xbfa971f1_4d5e_40bb_935e_967039bfbee4
+);
+windows_core::imp::interface_hierarchy!(IAudioSessionManager, windows_core::IUnknown);
+impl IAudioSessionManager {
+    pub unsafe fn GetAudioSessionControl(
+        &self,
+        audiosessionguid: Option<LPCGUID>,
+        streamflags: DWORD,
+    ) -> windows_core::Result<IAudioSessionControl> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetAudioSessionControl)(
+                windows_core::Interface::as_raw(self),
+                audiosessionguid.unwrap_or(core::mem::zeroed()) as _,
+                streamflags,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetSimpleAudioVolume(
+        &self,
+        audiosessionguid: Option<LPCGUID>,
+        streamflags: DWORD,
+    ) -> windows_core::Result<ISimpleAudioVolume> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetSimpleAudioVolume)(
+                windows_core::Interface::as_raw(self),
+                audiosessionguid.unwrap_or(core::mem::zeroed()) as _,
+                streamflags,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioSessionManager_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetAudioSessionControl: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        LPCGUID,
+        DWORD,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetSimpleAudioVolume: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        LPCGUID,
+        DWORD,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAudioSessionManager2,
+    IAudioSessionManager2_Vtbl,
+    0x77aa99a0_1bd6_484f_8bc7_2c654c9a9b6f
+);
+impl core::ops::Deref for IAudioSessionManager2 {
+    type Target = IAudioSessionManager;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(
+    IAudioSessionManager2,
+    windows_core::IUnknown,
+    IAudioSessionManager
+);
+impl IAudioSessionManager2 {
+    pub unsafe fn GetSessionEnumerator(&self) -> windows_core::Result<IAudioSessionEnumerator> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetSessionEnumerator)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::from_abi(result__))
+        }
+    }
+    pub unsafe fn RegisterSessionNotification<P0>(
+        &self,
+        sessionnotification: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IAudioSessionNotification>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).RegisterSessionNotification)(
+                windows_core::Interface::as_raw(self),
+                sessionnotification.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn UnregisterSessionNotification<P0>(
+        &self,
+        sessionnotification: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IAudioSessionNotification>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).UnregisterSessionNotification)(
+                windows_core::Interface::as_raw(self),
+                sessionnotification.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn RegisterDuckNotification<P0, P1>(
+        &self,
+        sessionid: P0,
+        ducknotification: P1,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+        P1: windows_core::Param<IAudioVolumeDuckNotification>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).RegisterDuckNotification)(
+                windows_core::Interface::as_raw(self),
+                sessionid.param().abi(),
+                ducknotification.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn UnregisterDuckNotification<P0>(
+        &self,
+        ducknotification: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IAudioVolumeDuckNotification>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).UnregisterDuckNotification)(
+                windows_core::Interface::as_raw(self),
+                ducknotification.param().abi(),
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioSessionManager2_Vtbl {
+    pub base__: IAudioSessionManager_Vtbl,
+    pub GetSessionEnumerator: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub RegisterSessionNotification: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub UnregisterSessionNotification: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub RegisterDuckNotification: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub UnregisterDuckNotification: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAudioSessionNotification,
+    IAudioSessionNotification_Vtbl,
+    0x641dd20b_4d41_49cc_aba3_174b9477bb08
+);
+windows_core::imp::interface_hierarchy!(IAudioSessionNotification, windows_core::IUnknown);
+#[repr(C)]
+pub struct IAudioSessionNotification_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    OnSessionCreated: usize,
+}
+windows_core::imp::define_interface!(
+    IAudioVolumeDuckNotification,
+    IAudioVolumeDuckNotification_Vtbl,
+    0xc3b284d4_6d39_4359_b3cf_b56ddb3bb39c
+);
+windows_core::imp::interface_hierarchy!(IAudioVolumeDuckNotification, windows_core::IUnknown);
+#[repr(C)]
+pub struct IAudioVolumeDuckNotification_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    OnVolumeDuckNotification: usize,
+    OnVolumeUnduckNotification: usize,
+}
+windows_core::imp::define_interface!(
     IDispatch,
     IDispatch_Vtbl,
     0x00020400_0000_0000_c000_000000000046
@@ -1192,6 +1999,300 @@ pub struct IMMDevice_Vtbl {
     pub GetState:
         unsafe extern "system" fn(*mut core::ffi::c_void, *mut DWORD) -> windows_core::HRESULT,
 }
+windows_core::imp::define_interface!(
+    IMMDeviceCollection,
+    IMMDeviceCollection_Vtbl,
+    0x0bd7a1be_7a1a_44db_8397_cc5392387b5e
+);
+windows_core::imp::interface_hierarchy!(IMMDeviceCollection, windows_core::IUnknown);
+#[repr(C)]
+pub struct IMMDeviceCollection_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    GetCount: usize,
+    Item: usize,
+}
+windows_core::imp::define_interface!(
+    IMMDeviceEnumerator,
+    IMMDeviceEnumerator_Vtbl,
+    0xa95664d2_9614_4f35_a746_de8db63617e6
+);
+windows_core::imp::interface_hierarchy!(IMMDeviceEnumerator, windows_core::IUnknown);
+impl IMMDeviceEnumerator {
+    pub unsafe fn EnumAudioEndpoints(
+        &self,
+        dataflow: EDataFlow,
+        dwstatemask: DWORD,
+        ppdevices: *mut Option<IMMDeviceCollection>,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).EnumAudioEndpoints)(
+                windows_core::Interface::as_raw(self),
+                dataflow,
+                dwstatemask,
+                ppdevices as _,
+            )
+        }
+    }
+    pub unsafe fn GetDefaultAudioEndpoint(
+        &self,
+        dataflow: EDataFlow,
+        role: ERole,
+        ppendpoint: *mut Option<IMMDevice>,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetDefaultAudioEndpoint)(
+                windows_core::Interface::as_raw(self),
+                dataflow,
+                role,
+                ppendpoint as _,
+            )
+        }
+    }
+    pub unsafe fn GetDevice<P0>(
+        &self,
+        pwstrid: P0,
+        ppdevice: *mut Option<IMMDevice>,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetDevice)(
+                windows_core::Interface::as_raw(self),
+                pwstrid.param().abi(),
+                ppdevice as _,
+            )
+        }
+    }
+    pub unsafe fn RegisterEndpointNotificationCallback<P0>(
+        &self,
+        pclient: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IMMNotificationClient>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).RegisterEndpointNotificationCallback)(
+                windows_core::Interface::as_raw(self),
+                pclient.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn UnregisterEndpointNotificationCallback<P0>(
+        &self,
+        pclient: P0,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IMMNotificationClient>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).UnregisterEndpointNotificationCallback)(
+                windows_core::Interface::as_raw(self),
+                pclient.param().abi(),
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IMMDeviceEnumerator_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub EnumAudioEndpoints: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        EDataFlow,
+        DWORD,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetDefaultAudioEndpoint: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        EDataFlow,
+        ERole,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetDevice: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub RegisterEndpointNotificationCallback: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    )
+        -> windows_core::HRESULT,
+    pub UnregisterEndpointNotificationCallback: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    )
+        -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IMMNotificationClient,
+    IMMNotificationClient_Vtbl,
+    0x7991eec9_7e89_4d85_8390_6c703cec60c0
+);
+windows_core::imp::interface_hierarchy!(IMMNotificationClient, windows_core::IUnknown);
+#[repr(C)]
+pub struct IMMNotificationClient_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    OnDeviceStateChanged: usize,
+    OnDeviceAdded: usize,
+    OnDeviceRemoved: usize,
+    OnDefaultDeviceChanged: usize,
+    OnPropertyValueChanged: usize,
+}
+windows_core::imp::define_interface!(
+    IMarshal,
+    IMarshal_Vtbl,
+    0x00000003_0000_0000_c000_000000000046
+);
+windows_core::imp::interface_hierarchy!(IMarshal, windows_core::IUnknown);
+impl IMarshal {
+    pub unsafe fn GetUnmarshalClass(
+        &self,
+        riid: *const IID,
+        pv: Option<*const core::ffi::c_void>,
+        dwdestcontext: DWORD,
+        pvdestcontext: Option<*mut core::ffi::c_void>,
+        mshlflags: DWORD,
+        pcid: *mut CLSID,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetUnmarshalClass)(
+                windows_core::Interface::as_raw(self),
+                riid,
+                pv.unwrap_or(core::mem::zeroed()) as _,
+                dwdestcontext,
+                pvdestcontext.unwrap_or(core::mem::zeroed()) as _,
+                mshlflags,
+                pcid as _,
+            )
+        }
+    }
+    pub unsafe fn GetMarshalSizeMax(
+        &self,
+        riid: *const IID,
+        pv: Option<*const core::ffi::c_void>,
+        dwdestcontext: DWORD,
+        pvdestcontext: Option<*mut core::ffi::c_void>,
+        mshlflags: DWORD,
+        psize: *mut DWORD,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetMarshalSizeMax)(
+                windows_core::Interface::as_raw(self),
+                riid,
+                pv.unwrap_or(core::mem::zeroed()) as _,
+                dwdestcontext,
+                pvdestcontext.unwrap_or(core::mem::zeroed()) as _,
+                mshlflags,
+                psize as _,
+            )
+        }
+    }
+    pub unsafe fn MarshalInterface<P0>(
+        &self,
+        pstm: P0,
+        riid: *const IID,
+        pv: Option<*const core::ffi::c_void>,
+        dwdestcontext: DWORD,
+        pvdestcontext: Option<*mut core::ffi::c_void>,
+        mshlflags: DWORD,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IStream>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).MarshalInterface)(
+                windows_core::Interface::as_raw(self),
+                pstm.param().abi(),
+                riid,
+                pv.unwrap_or(core::mem::zeroed()) as _,
+                dwdestcontext,
+                pvdestcontext.unwrap_or(core::mem::zeroed()) as _,
+                mshlflags,
+            )
+        }
+    }
+    pub unsafe fn UnmarshalInterface<P0>(
+        &self,
+        pstm: P0,
+        riid: *const IID,
+        ppv: *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IStream>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).UnmarshalInterface)(
+                windows_core::Interface::as_raw(self),
+                pstm.param().abi(),
+                riid,
+                ppv as _,
+            )
+        }
+    }
+    pub unsafe fn ReleaseMarshalData<P0>(&self, pstm: P0) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IStream>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).ReleaseMarshalData)(
+                windows_core::Interface::as_raw(self),
+                pstm.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn DisconnectObject(&self, dwreserved: DWORD) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).DisconnectObject)(
+                windows_core::Interface::as_raw(self),
+                dwreserved,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IMarshal_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetUnmarshalClass: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const IID,
+        *const core::ffi::c_void,
+        DWORD,
+        *mut core::ffi::c_void,
+        DWORD,
+        *mut CLSID,
+    ) -> windows_core::HRESULT,
+    pub GetMarshalSizeMax: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const IID,
+        *const core::ffi::c_void,
+        DWORD,
+        *mut core::ffi::c_void,
+        DWORD,
+        *mut DWORD,
+    ) -> windows_core::HRESULT,
+    pub MarshalInterface: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *const IID,
+        *const core::ffi::c_void,
+        DWORD,
+        *mut core::ffi::c_void,
+        DWORD,
+    ) -> windows_core::HRESULT,
+    pub UnmarshalInterface: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *const IID,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub ReleaseMarshalData: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub DisconnectObject:
+        unsafe extern "system" fn(*mut core::ffi::c_void, DWORD) -> windows_core::HRESULT,
+}
 pub type INT = i32;
 windows_core::imp::define_interface!(
     IPropertyStore,
@@ -1219,6 +2320,20 @@ pub struct ISequentialStream_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
     Read: usize,
     Write: usize,
+}
+windows_core::imp::define_interface!(
+    ISimpleAudioVolume,
+    ISimpleAudioVolume_Vtbl,
+    0x87ce5498_68d6_44e5_9215_6da47ef883d8
+);
+windows_core::imp::interface_hierarchy!(ISimpleAudioVolume, windows_core::IUnknown);
+#[repr(C)]
+pub struct ISimpleAudioVolume_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    SetMasterVolume: usize,
+    GetMasterVolume: usize,
+    SetMute: usize,
+    GetMute: usize,
 }
 windows_core::imp::define_interface!(
     IStorage,
@@ -1299,8 +2414,15 @@ pub type LONGLONG = i64;
 pub type LPCGUID = *const windows_core::GUID;
 pub type LPSAFEARRAY = *mut SAFEARRAY;
 pub type LPSECURITY_ATTRIBUTES = *mut SECURITY_ATTRIBUTES;
+pub type LPUNKNOWN = windows_core::IUnknown;
 pub type LPVERSIONEDSTREAM = *mut VERSIONEDSTREAM;
 pub type LPVOID = *mut core::ffi::c_void;
+pub const MMDeviceEnumerator: windows_core::GUID =
+    windows_core::GUID::from_u128(0xbcde0395_e52f_467c_8e3d_c4579291692e);
+pub type MSHCTX = i32;
+pub const MSHCTX_INPROC: MSHCTX = 3;
+pub type MSHLFLAGS = i32;
+pub const MSHLFLAGS_NORMAL: MSHLFLAGS = 0;
 pub type PROPVARIANT = tagPROPVARIANT;
 pub type PROPVAR_PAD1 = u16;
 pub type PROPVAR_PAD2 = u16;
@@ -1346,6 +2468,7 @@ pub const S_OK: windows_core::HRESULT = windows_core::HRESULT(0x0_u32 as _);
 pub type UCHAR = u8;
 pub type UINT = u32;
 pub type UINT32 = u32;
+pub type UINT64 = u64;
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union ULARGE_INTEGER {

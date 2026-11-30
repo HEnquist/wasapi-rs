@@ -380,6 +380,51 @@ pub fn calculate_period_100ns(frames: i64, samplerate: i64) -> i64 {
     ((10000.0 * 1000.0 / samplerate as f64 * frames as f64) + 0.5) as i64
 }
 
+// SAFETY:
+// The COM objects in these wrappers are agile.
+// They implement `IAgileObject` or marshal with the free-threaded marshaler,
+// so they can be called directly from any thread, also from several at once.
+// Windows does not document this, but too much existing code relies on it for it to change,
+// and `tests/device/agility.rs` checks it.
+// The wrappers have no state of their own that a `&self` method changes.
+//
+// This holds for the objects that Windows creates.
+// An object from anywhere else can only get in through `Device::from_raw` or
+// `AudioClient::from_raw`, and their safety contracts require it to be agile,
+// together with everything it hands out.
+//
+// `EventRegistration` and `DeviceEventRegistration` also hold the callback object of the
+// crate. `#[implement]` makes it agile, and requires it to be `Send` and `Sync`.
+//
+// `Device` and `DeviceCollection` are left out, since `IMMDevice` and `IMMDeviceCollection`
+// are not agile, and have no proxy that could marshal them either.
+unsafe impl Send for DeviceEnumerator {}
+unsafe impl Sync for DeviceEnumerator {}
+unsafe impl Send for DeviceEventRegistration {}
+unsafe impl Sync for DeviceEventRegistration {}
+unsafe impl Send for AudioClient {}
+unsafe impl Sync for AudioClient {}
+unsafe impl Send for AudioRenderClient {}
+unsafe impl Sync for AudioRenderClient {}
+unsafe impl Send for AudioCaptureClient {}
+unsafe impl Sync for AudioCaptureClient {}
+unsafe impl Send for AudioClock {}
+unsafe impl Sync for AudioClock {}
+unsafe impl Send for AudioSessionManager {}
+unsafe impl Sync for AudioSessionManager {}
+unsafe impl Send for AudioSessionEnumerator {}
+unsafe impl Sync for AudioSessionEnumerator {}
+unsafe impl Send for AudioSessionControl {}
+unsafe impl Sync for AudioSessionControl {}
+unsafe impl Send for EventRegistration {}
+unsafe impl Sync for EventRegistration {}
+unsafe impl Send for AudioMeterInformation {}
+unsafe impl Sync for AudioMeterInformation {}
+unsafe impl Send for AudioEffectsManager {}
+unsafe impl Sync for AudioEffectsManager {}
+unsafe impl Send for AcousticEchoCancellationControl {}
+unsafe impl Sync for AcousticEchoCancellationControl {}
+
 /// Struct wrapping an [IMMDeviceEnumerator](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-immdeviceenumerator)
 #[derive(Debug)]
 pub struct DeviceEnumerator {
@@ -497,6 +542,8 @@ impl Drop for DeviceEventRegistration {
 }
 
 /// Struct wrapping an [IMMDeviceCollection](https://docs.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-immdevicecollection).
+///
+/// Not `Send`, for the same reason as [Device].
 #[derive(Debug)]
 pub struct DeviceCollection {
     collection: IMMDeviceCollection,
@@ -599,6 +646,13 @@ impl<'a> IntoIterator for &'a DeviceCollection {
 /// Struct wrapping an [IMMDevice](https://docs.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-immdevice).
 ///
 /// Cloning is cheap, it adds a reference to the same COM object.
+///
+/// A [Device] is not `Send`, since an `IMMDevice` is neither agile nor marshalable,
+/// and has to stay on the apartment it was created on.
+/// To use the device on another thread, send its id from [Device::get_id]
+/// and look it up there with [DeviceEnumerator::get_device].
+/// The [AudioClient] and the other objects that a [Device] hands out are `Send`,
+/// so creating the client first and sending that works too.
 #[derive(Clone, Debug)]
 pub struct Device {
     device: IMMDevice,
@@ -632,6 +686,12 @@ impl Device {
     /// # Safety
     ///
     /// `ptr` must be null, or point to a live COM interface.
+    ///
+    /// The [AudioClient] and the other objects that the device activates are `Send` and
+    /// `Sync`, so they must be
+    /// [agile](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-iagileobject).
+    /// The ones that Windows activates are.
+    /// A device implemented by anyone else must also hand out only agile objects.
     pub unsafe fn from_raw(ptr: *mut c_void) -> WasapiRes<Device> {
         let device: IMMDevice = unsafe { cast_raw(ptr)? };
         Device::from_immdevice(device)
@@ -647,8 +707,9 @@ impl Device {
     /// for example with `IMMDevice::from_raw_borrowed(&ptr).cloned()` in the `windows` crate.
     /// Using it at all needs `unsafe` code, which is where the COM rules land.
     /// An `IMMDevice` is neither agile nor marshalable, so it has to be used on the
-    /// apartment it was created on, and the interfaces activated from it inherit that
-    /// restriction.
+    /// apartment it was created on.
+    /// The interfaces activated from it are objects of their own,
+    /// and those that this crate wraps are agile.
     /// A [Device] caches nothing that the interface can change,
     /// so unlike [AudioClient::as_raw] this one needs no care beyond that.
     pub fn as_raw(&self) -> *mut c_void {
@@ -1079,8 +1140,7 @@ impl AudioClient {
     /// return an error or silently set up the wrong kind of stream.
     ///
     /// The caller is responsible for COM being initialised on the thread,
-    /// see [initialize_mta](crate::initialize_mta) and [initialize_sta](crate::initialize_sta),
-    /// and for the interface having been activated on a compatible apartment.
+    /// see [initialize_mta](crate::initialize_mta) and [initialize_sta](crate::initialize_sta).
     ///
     /// # Non-functional methods
     /// There is no [Device] behind a client made this way,
@@ -1092,6 +1152,12 @@ impl AudioClient {
     /// # Safety
     ///
     /// `ptr` must be null, or point to a live COM interface.
+    ///
+    /// [AudioClient] is `Send` and `Sync`, and so are the wrappers of the services that it
+    /// hands out through `GetService`, so the object and its services must be
+    /// [agile](https://learn.microsoft.com/en-us/windows/win32/api/objidl/nn-objidl-iagileobject).
+    /// The clients that Windows activates are.
+    /// A client implemented by anyone else must be agile too.
     ///
     /// # Example
     /// Marked `no_run` because it needs a running audio service, which a build

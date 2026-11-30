@@ -343,3 +343,26 @@ fn wave_format_round_trips_through_raw() {
         );
     }
 }
+
+/// The wrappers of agile objects can be sent to and shared with other threads.
+///
+/// A compile time check, it fails to build rather than at run time.
+/// That the objects really are agile is checked in `tests/device/agility.rs`.
+#[test]
+fn agile_wrappers_are_send_and_sync() {
+    fn send_and_sync<T: Send + Sync>() {}
+    send_and_sync::<DeviceEnumerator>();
+    send_and_sync::<DeviceEventRegistration>();
+    send_and_sync::<AudioClient>();
+    send_and_sync::<AudioRenderClient>();
+    send_and_sync::<AudioCaptureClient>();
+    send_and_sync::<AudioClock>();
+    send_and_sync::<AudioSessionManager>();
+    send_and_sync::<AudioSessionEnumerator>();
+    send_and_sync::<AudioSessionControl>();
+    send_and_sync::<EventRegistration>();
+    send_and_sync::<AudioMeterInformation>();
+    send_and_sync::<AudioEffectsManager>();
+    send_and_sync::<AcousticEchoCancellationControl>();
+    send_and_sync::<Handle>();
+}
