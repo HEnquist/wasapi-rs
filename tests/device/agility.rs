@@ -29,7 +29,7 @@ use windows_core::{GUID, IUnknown, Interface};
 const FREE_THREADED_MARSHALER: GUID = GUID::from_u128(0x0000033a_0000_0000_c000_000000000046);
 
 /// What makes an object agile.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 enum Agility {
     /// It implements `IAgileObject`.
     AgileObject,
@@ -195,7 +195,7 @@ fn meter_is_agile() {
 fn device_is_not_agile() {
     let Some(fx) = support::fixture() else { return };
     let device = raw_device(&fx.cable.render);
-    assert_eq!(agility(&device), None, "IMMDevice is agile");
+    assert!(agility(&device).is_none());
 }
 
 #[test]
