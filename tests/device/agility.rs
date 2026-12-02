@@ -28,10 +28,19 @@ use windows_core::{GUID, IUnknown, Interface};
 /// `CLSID_InProcFreeMarshaler`, which the metadata has no value for.
 const FREE_THREADED_MARSHALER: GUID = GUID::from_u128(0x0000033a_0000_0000_c000_000000000046);
 
+/// What makes an object agile.
+#[derive(Debug, PartialEq)]
+enum Agility {
+    /// It implements `IAgileObject`.
+    AgileObject,
+    /// It marshals with the free-threaded marshaler.
+    FreeThreadedMarshaler,
+}
+
 /// What makes the object agile, or `None` if nothing does.
-fn agility(object: &impl Interface) -> Option<&'static str> {
+fn agility(object: &impl Interface) -> Option<Agility> {
     if object.cast::<IAgileObject>().is_ok() {
-        return Some("IAgileObject");
+        return Some(Agility::AgileObject);
     }
     let marshal: IMarshal = object.cast().ok()?;
     let mut clsid = GUID::zeroed();
@@ -47,14 +56,14 @@ fn agility(object: &impl Interface) -> Option<&'static str> {
     }
     .ok()
     .ok()?;
-    (clsid == FREE_THREADED_MARSHALER).then_some("the free-threaded marshaler")
+    (clsid == FREE_THREADED_MARSHALER).then_some(Agility::FreeThreadedMarshaler)
 }
 
 fn assert_agile(name: &str, object: &impl Interface) {
-    match agility(object) {
-        Some(how) => println!("{name} is agile through {how}"),
-        None => panic!("{name} is not agile, so its wrapper must not be Send or Sync"),
-    }
+    assert!(
+        agility(object).is_some(),
+        "{name} is not agile, so its wrapper must not be Send or Sync"
+    );
 }
 
 fn raw_client(client: &AudioClient) -> IAudioClient {
@@ -185,7 +194,9 @@ fn meter_is_agile() {
 
 /// The device is not agile, which is why [Device] stays `!Send`.
 ///
-/// This also shows that the check above can fail at all.
+/// It is also a negative control.
+/// It shows that `agility` can return `None`, so the tests above would catch an object
+/// that is not agile.
 /// Should it start failing, Windows has made the device agile, and [Device] could be `Send`.
 #[test]
 fn device_is_not_agile() {

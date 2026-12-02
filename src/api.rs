@@ -648,7 +648,7 @@ impl<'a> IntoIterator for &'a DeviceCollection {
 /// Cloning is cheap, it adds a reference to the same COM object.
 ///
 /// A [Device] is not `Send`, since an `IMMDevice` is neither agile nor marshalable,
-/// and has to stay on the apartment it was created on.
+/// so it has to stay in the apartment it was created in.
 /// To use the device on another thread, send its id from [Device::get_id]
 /// and look it up there with [DeviceEnumerator::get_device].
 /// The [AudioClient] and the other objects that a [Device] hands out are `Send`,
@@ -706,8 +706,8 @@ impl Device {
     /// To keep the interface for longer, take a reference of its own,
     /// for example with `IMMDevice::from_raw_borrowed(&ptr).cloned()` in the `windows` crate.
     /// Using it at all needs `unsafe` code, which is where the COM rules land.
-    /// An `IMMDevice` is neither agile nor marshalable, so it has to be used on the
-    /// apartment it was created on.
+    /// An `IMMDevice` is neither agile nor marshalable, so it has to be used in the
+    /// apartment it was created in.
     /// The interfaces activated from it are objects of their own,
     /// and those that this crate wraps are agile.
     /// A [Device] caches nothing that the interface can change,
