@@ -59,13 +59,6 @@ fn agility(object: &impl Interface) -> Option<Agility> {
     (clsid == FREE_THREADED_MARSHALER).then_some(Agility::FreeThreadedMarshaler)
 }
 
-fn assert_agile(name: &str, object: &impl Interface) {
-    assert!(
-        agility(object).is_some(),
-        "{name} is not agile, so its wrapper must not be Send or Sync"
-    );
-}
-
 fn raw_client(client: &AudioClient) -> IAudioClient {
     let raw = client.as_raw();
     unsafe { IAudioClient::from_raw_borrowed(&raw) }
@@ -90,7 +83,7 @@ fn opened(device: &Device, direction: Direction) -> Option<IAudioClient> {
 fn audio_client_is_agile() {
     let Some(fx) = support::fixture() else { return };
     let client = fx.cable.render.get_iaudioclient().unwrap();
-    assert_agile("IAudioClient", &raw_client(&client));
+    assert!(agility(&raw_client(&client)).is_some());
 }
 
 #[test]
@@ -100,7 +93,7 @@ fn render_client_is_agile() {
         return;
     };
     let render = unsafe { client.GetService::<IAudioRenderClient>() }.unwrap();
-    assert_agile("IAudioRenderClient", &render);
+    assert!(agility(&render).is_some());
 }
 
 #[test]
@@ -110,7 +103,7 @@ fn capture_client_is_agile() {
         return;
     };
     let capture = unsafe { client.GetService::<IAudioCaptureClient>() }.unwrap();
-    assert_agile("IAudioCaptureClient", &capture);
+    assert!(agility(&capture).is_some());
 }
 
 #[test]
@@ -120,7 +113,7 @@ fn audio_clock_is_agile() {
         return;
     };
     let clock = unsafe { client.GetService::<IAudioClock>() }.unwrap();
-    assert_agile("IAudioClock", &clock);
+    assert!(agility(&clock).is_some());
 }
 
 #[test]
@@ -130,7 +123,7 @@ fn session_control_is_agile() {
         return;
     };
     let control = unsafe { client.GetService::<IAudioSessionControl>() }.unwrap();
-    assert_agile("IAudioSessionControl", &control);
+    assert!(agility(&control).is_some());
 }
 
 #[test]
@@ -140,7 +133,7 @@ fn effects_manager_is_agile() {
         return;
     };
     let manager = unsafe { client.GetService::<IAudioEffectsManager>() }.unwrap();
-    assert_agile("IAudioEffectsManager", &manager);
+    assert!(agility(&manager).is_some());
 }
 
 #[test]
@@ -149,7 +142,7 @@ fn session_manager_is_agile() {
     let device = raw_device(&fx.cable.render);
     let manager: IAudioSessionManager =
         unsafe { device.Activate(CLSCTX_ALL as u32, None) }.unwrap();
-    assert_agile("IAudioSessionManager", &manager);
+    assert!(agility(&manager).is_some());
 }
 
 #[test]
@@ -159,7 +152,7 @@ fn session_enumerator_is_agile() {
     let manager: IAudioSessionManager2 =
         unsafe { device.Activate(CLSCTX_ALL as u32, None) }.unwrap();
     let enumerator = unsafe { manager.GetSessionEnumerator() }.unwrap();
-    assert_agile("IAudioSessionEnumerator", &enumerator);
+    assert!(agility(&enumerator).is_some());
 }
 
 /// The session controls from the enumerator, as [AudioSessionEnumerator] hands them out.
@@ -180,7 +173,7 @@ fn enumerated_session_control_is_agile() {
         .ok()
         .unwrap();
     let session = session.expect("GetSession gave no session");
-    assert_agile("IAudioSessionControl from the enumerator", &session);
+    assert!(agility(&session).is_some());
 }
 
 #[test]
@@ -189,7 +182,7 @@ fn meter_is_agile() {
     let device = raw_device(&fx.cable.render);
     let meter: IAudioMeterInformation =
         unsafe { device.Activate(CLSCTX_ALL as u32, None) }.unwrap();
-    assert_agile("IAudioMeterInformation", &meter);
+    assert!(agility(&meter).is_some());
 }
 
 /// The device is not agile, which is why [Device] stays `!Send`.
@@ -212,5 +205,5 @@ fn device_enumerator_is_agile() {
     };
     let enumerator: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL as u32) }.unwrap();
-    assert_agile("IMMDeviceEnumerator", &enumerator);
+    assert!(agility(&enumerator).is_some());
 }
