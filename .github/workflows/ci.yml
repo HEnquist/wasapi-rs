@@ -99,7 +99,7 @@ jobs:
         if: ${{ always() }}
         run: |
           cargo run --locked --manifest-path tools/bindings/Cargo.toml
-          git diff --exit-code -- src/bindings/generated.rs tests/device/bindings.rs
+          git diff --exit-code -- src/bindings/generated.rs tests/device/bindings.rs examples/playsine_winrt/bindings.rs
 
   msrv:
     runs-on: windows-latest
@@ -111,7 +111,7 @@ jobs:
 
       # Keep this version in sync with 'rust-version' in Cargo.toml.
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.95
+        uses: dtolnay/rust-toolchain@1.85
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@v2

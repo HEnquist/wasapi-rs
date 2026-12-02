@@ -10,6 +10,8 @@ DEVINTERFACE_AUDIO_CAPTURE
 DEVINTERFACE_AUDIO_RENDER
 IAudioClient
 S_OK
+ERROR_FILE_NOT_FOUND
+FACILITY_WIN32
 
 // Reaching a newer interface version from a client.
 IAudioClient3

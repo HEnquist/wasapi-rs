@@ -2,7 +2,7 @@
 name = "wasapi"
 version = "0.28.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.85"
 authors = ["HEnquist <henrik.enquist@gmail.com>"]
 description = "Bindings for the Wasapi API on Windows"
 license = "MIT"
@@ -38,6 +38,10 @@ thiserror = "2.0"
 # Only SimpleLogger is used, so the termcolor feature for TermLogger is left out.
 simplelog = { version = "0.12", default-features = false, features = ["local-offset"] }
 rand = "0.10"
+# The WinRT bindings of the 'playsine_winrt' example use the async and collection
+# types from these. Same version line as windows-core.
+windows-future = "0.101"
+windows-collections = "0.101"
 
 [package.metadata.docs.rs]
 default-target = "x86_64-pc-windows-msvc"
