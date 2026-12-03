@@ -30,6 +30,7 @@ mod support;
 mod bindings;
 
 mod activation;
+mod agility;
 mod audioclient23;
 mod capability;
 mod enumeration;

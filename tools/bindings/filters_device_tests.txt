@@ -26,3 +26,22 @@ CreateEventW
 SetEvent
 CloseHandle
 WaitForMultipleObjects
+
+// Checking that the objects behind the Send and Sync wrappers are agile.
+IAgileObject
+IMarshal
+MSHCTX_INPROC
+MSHLFLAGS_NORMAL
+CoCreateInstance
+MMDeviceEnumerator
+IMMDeviceEnumerator
+IAudioRenderClient
+IAudioCaptureClient
+IAudioClock
+IAudioSessionControl
+IAudioSessionManager
+IAudioSessionManager2
+IAudioSessionEnumerator
+IAudioMeterInformation
+IAudioEffectsManager
+IAcousticEchoCancellationControl
