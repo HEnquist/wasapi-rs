@@ -24,7 +24,7 @@ fn main() {
             .build(),
     );
 
-    initialize_mta().unwrap();
+    windows_core::init_mta().unwrap();
 
     let enumerator = DeviceEnumerator::new().unwrap();
 

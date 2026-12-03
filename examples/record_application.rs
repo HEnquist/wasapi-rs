@@ -27,7 +27,7 @@ fn capture_loop(
     chunksize: usize,
     process_id: u32,
 ) -> Res<()> {
-    initialize_mta().ok().unwrap();
+    windows_core::init_mta()?;
 
     let desired_format = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
     let blockalign = desired_format.get_blockalign();

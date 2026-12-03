@@ -14,7 +14,7 @@ use wasapi::*;
 /// where the install silently failed would be green and prove nothing.
 #[test]
 fn cable_is_present() {
-    support::init_com();
+    windows_core::init_mta().unwrap();
     let enumerator = DeviceEnumerator::new().unwrap();
     let render = support::cable_endpoints(&enumerator, Direction::Render);
     let capture = support::cable_endpoints(&enumerator, Direction::Capture);
@@ -37,7 +37,7 @@ fn cable_is_present() {
 /// each endpoint reports.
 #[test]
 fn endpoint_inventory() {
-    support::init_com();
+    windows_core::init_mta().unwrap();
     let enumerator = DeviceEnumerator::new().unwrap();
     let describe_format = |format: Result<WaveFormat, WasapiError>| match format {
         Ok(f) => format!(

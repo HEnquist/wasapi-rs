@@ -12,7 +12,6 @@
 // which is enough to prove the stream ran at the format's rate.
 
 use simplelog::{Config, LevelFilter, SimpleLogger};
-use std::cell::Cell;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use wasapi::*;
@@ -45,10 +44,6 @@ const MAX_ITERATIONS: u32 = 10_000;
 const MAX_READ_FRAMES: u32 = 192_000;
 
 static DEVICE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
-thread_local! {
-    static COM_READY: Cell<bool> = const { Cell::new(false) };
-}
 
 /// The endpoints of the cable.
 pub struct Cable {
@@ -83,7 +78,7 @@ pub fn fixture() -> Option<Fixture> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     init_log();
-    init_com();
+    windows_core::init_mta().expect("failed to initialize COM as MTA");
     let enumerator = DeviceEnumerator::new().expect("failed to create a DeviceEnumerator");
     match find_cable(&enumerator) {
         Some(cable) => Some(Fixture {
@@ -96,24 +91,6 @@ pub fn fixture() -> Option<Fixture> {
             None
         }
     }
-}
-
-/// Initialise COM as MTA for the calling thread, at most once.
-///
-/// Never calls [deinitialize]. Under `--test-threads=1` every test shares one
-/// thread, so an unbalanced `CoUninitialize` would tear COM down under the next
-/// test, and uninitialising while interface pointers are still alive is undefined
-/// behaviour. Nothing in the suite calls `deinitialize`, so the process keeps COM
-/// initialised until it exits, which is what the runtime does anyway.
-pub fn init_com() {
-    COM_READY.with(|ready| {
-        if !ready.get() {
-            initialize_mta()
-                .ok()
-                .expect("failed to initialize COM as MTA");
-            ready.set(true);
-        }
-    });
 }
 
 /// Turn on the library's own logging at the level in `WASAPI_TEST_LOG`, once.

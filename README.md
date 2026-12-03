@@ -38,6 +38,16 @@ the documentation of
 [`AudioClient::initialize_client`](https://docs.rs/wasapi/latest/wasapi/struct.AudioClient.html#method.initialize_client),
 including how to choose between them.
 
+## Initialising COM
+
+WASAPI is built on COM, which must be initialised before this library can be used.
+The library does not do this, managing COM is up to the application.
+See [Initializing the COM Library](https://learn.microsoft.com/en-us/windows/win32/learnwin32/initializing-the-com-library)
+in the Microsoft documentation for how it works.
+The `windows-core` crate provides
+[`init_mta`](https://docs.rs/windows-core/latest/windows_core/fn.init_mta.html) and
+[`init_sta`](https://docs.rs/windows-core/latest/windows_core/fn.init_sta.html) for doing it from Rust.
+
 ## Interoperability with other Windows APIs
 
 Windows offers many audio APIs, with varying degrees of overlap between them.
