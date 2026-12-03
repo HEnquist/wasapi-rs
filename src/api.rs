@@ -72,6 +72,7 @@ pub(crate) type WasapiRes<T> = Result<T, WasapiError>;
 /// [`CoInitializeEx`]: https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex
 /// [Initializing the COM Library]: https://learn.microsoft.com/en-us/windows/win32/learnwin32/initializing-the-com-library
 /// [Processes, Threads, and Apartments]: https://learn.microsoft.com/en-us/windows/win32/com/processes--threads--and-apartments
+#[deprecated(since = "0.29.0", note = "use `windows_core::init_mta` instead")]
 pub fn initialize_mta() -> HRESULT {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
 }
@@ -91,6 +92,10 @@ pub fn initialize_mta() -> HRESULT {
 /// [`CoInitializeEx`]: https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex
 /// [Initializing the COM Library]: https://learn.microsoft.com/en-us/windows/win32/learnwin32/initializing-the-com-library
 /// [Processes, Threads, and Apartments]: https://learn.microsoft.com/en-us/windows/win32/com/processes--threads--and-apartments
+#[deprecated(
+    since = "0.29.0",
+    note = "use `windows_core::init_sta` instead, and keep the guard it returns alive"
+)]
 pub fn initialize_sta() -> HRESULT {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
 }
@@ -119,6 +124,10 @@ pub fn initialize_sta() -> HRESULT {
 /// [`CoUninitialize`]: https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-couninitialize
 /// [Initializing the COM Library]: https://learn.microsoft.com/en-us/windows/win32/learnwin32/initializing-the-com-library
 /// [Processes, Threads, and Apartments]: https://learn.microsoft.com/en-us/windows/win32/com/processes--threads--and-apartments
+#[deprecated(
+    since = "0.29.0",
+    note = "not needed after `windows_core::init_mta`, and the guard from `windows_core::init_sta` closes COM when dropped"
+)]
 pub unsafe fn deinitialize() {
     unsafe { CoUninitialize() }
 }
@@ -969,14 +978,14 @@ impl AudioClient {
     /// Marked `no_run` because it needs a running audio service, which a build
     /// machine may not have. The behaviour is covered by the device backed tests.
     /// ```no_run
-    /// use wasapi::{WaveFormat, SampleType, AudioClient, Direction, StreamMode, initialize_mta};
+    /// use wasapi::{WaveFormat, SampleType, AudioClient, Direction, StreamMode};
     /// let desired_format = WaveFormat::new(32, 32, SampleType::Float, 44100, 2, None);
     /// let buffer_duration_hns = 200_000; // 20ms in hundreds of nanoseconds
     /// let autoconvert = true;
     /// let include_tree = false;
     /// let process_id = std::process::id();
     ///
-    /// initialize_mta().ok().unwrap(); // Don't do this on a UI thread
+    /// windows_core::init_mta().unwrap();
     /// let mut audio_client = AudioClient::new_application_loopback_client(process_id, include_tree).unwrap();
     /// let mode = StreamMode::EventsShared { autoconvert, buffer_duration_hns };
     /// audio_client.initialize_client(
@@ -1052,7 +1061,7 @@ impl AudioClient {
     /// [ActivateAudioInterfaceAsync](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-activateaudiointerfaceasync),
     /// using the `DEVINTERFACE_AUDIO_RENDER` or `DEVINTERFACE_AUDIO_CAPTURE` interface class as the device path.
     /// The calling thread must have COM initialised,
-    /// see [initialize_mta](crate::initialize_mta) and [initialize_sta](crate::initialize_sta).
+    /// see [windows_core::init_mta] and [windows_core::init_sta].
     ///
     /// The `direction` selects the default render or capture device,
     /// and is what [AudioClient::get_direction] reports until the client is initialised.
@@ -1082,9 +1091,9 @@ impl AudioClient {
     /// Marked `no_run` because it needs a running audio service, which a build
     /// machine may not have. The behaviour is covered by the device backed tests.
     /// ```no_run
-    /// use wasapi::{AudioClient, Direction, StreamMode, initialize_mta};
+    /// use wasapi::{AudioClient, Direction, StreamMode};
     ///
-    /// initialize_mta().ok().unwrap(); // Don't do this on a UI thread
+    /// windows_core::init_mta().unwrap();
     /// let mut audio_client = AudioClient::new_default_device_client(Direction::Render).unwrap();
     /// let format = audio_client.get_mixformat().unwrap();
     /// let (default_period, _min_period) = audio_client.get_device_period().unwrap();
@@ -1144,7 +1153,7 @@ impl AudioClient {
     /// and then [Direction::Capture] to [AudioClient::initialize_client].
     ///
     /// The calling thread must have COM initialised,
-    /// see [initialize_mta](crate::initialize_mta) and [initialize_sta](crate::initialize_sta).
+    /// see [windows_core::init_mta] and [windows_core::init_sta].
     /// A thread that has not initialised COM is in the
     /// [implicit MTA](https://learn.microsoft.com/en-us/windows/win32/com/multithreaded-apartments)
     /// when some other thread of the process already has the MTA open,
@@ -1165,9 +1174,9 @@ impl AudioClient {
     /// Marked `no_run` because it needs a running audio service, which a build
     /// machine may not have. The behaviour is covered by the device backed tests.
     /// ```no_run
-    /// use wasapi::{AudioClient, Direction, StreamMode, initialize_mta};
+    /// use wasapi::{AudioClient, Direction, StreamMode};
     ///
-    /// initialize_mta().ok().unwrap(); // Don't do this on a UI thread
+    /// windows_core::init_mta().unwrap();
     /// // From DeviceInformation.Id, for example.
     /// let path = r"\\?\SWD#MMDEVAPI#{0.0.0.00000000}.{f34f553a-b91d-4484-9455-960340b7cdcd}#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
     /// let mut audio_client = AudioClient::from_device_path(path, Direction::Render).unwrap();
@@ -1224,7 +1233,7 @@ impl AudioClient {
     /// return an error or silently set up the wrong kind of stream.
     ///
     /// The caller is responsible for COM being initialised on the thread,
-    /// see [initialize_mta](crate::initialize_mta) and [initialize_sta](crate::initialize_sta).
+    /// see [windows_core::init_mta] and [windows_core::init_sta].
     ///
     /// # Non-functional methods
     /// There is no [Device] behind a client made this way,
@@ -1249,11 +1258,11 @@ impl AudioClient {
     /// The device tests in `tests/device/activation.rs` show the activation itself,
     /// completion handler included.
     /// ```no_run
-    /// use wasapi::{AudioClient, Direction, StreamMode, initialize_mta};
+    /// use wasapi::{AudioClient, Direction, StreamMode};
     /// use windows_core::{IUnknown, Interface};
     ///
     /// # fn activate_somehow() -> IUnknown { unimplemented!() }
-    /// initialize_mta().ok().unwrap(); // Don't do this on a UI thread
+    /// windows_core::init_mta().unwrap();
     /// // Activate the interface in some other way, for example through
     /// // ActivateAudioInterfaceAsync with a device path from WinRT.
     /// // The bindings that did it hand back an interface that owns its reference.
@@ -1548,9 +1557,9 @@ impl AudioClient {
     /// Marked `no_run` because it needs a running audio service, which a build
     /// machine may not have. The behaviour is covered by the device backed tests.
     /// ```no_run
-    /// use wasapi::{DeviceEnumerator, Direction, GUID, StreamMode, initialize_mta};
+    /// use wasapi::{DeviceEnumerator, Direction, GUID, StreamMode};
     ///
-    /// initialize_mta().ok().unwrap();
+    /// windows_core::init_mta().unwrap();
     /// let device = DeviceEnumerator::new()?.get_default_device(Direction::Render)?;
     /// let mut client = device.get_iaudioclient()?;
     /// let format = client.get_mixformat()?;

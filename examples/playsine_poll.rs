@@ -49,7 +49,7 @@ fn main() {
             .build(),
     );
 
-    initialize_mta().unwrap();
+    windows_core::init_mta().unwrap();
 
     let mut sine = SineGenerator::new(1000.0, 44100.0, 0.1);
 
