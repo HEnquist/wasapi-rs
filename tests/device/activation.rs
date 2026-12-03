@@ -5,41 +5,44 @@
 // devices are, which is not necessarily the cable, but they still take the fixture so
 // that they are serialised with the rest of the suite.
 //
-// The rest covers `AudioClient::from_iaudioclient`, the escape hatch for finding a device
-// by some other means than the `DeviceCollection`, for instance through the WinRT
-// `MediaDevice` and `DeviceInformation` classes.
+// The rest covers the two ways in for a device found by some other means than the
+// `DeviceCollection`, for instance through the WinRT `MediaDevice` and
+// `DeviceInformation` classes: `AudioClient::from_device_path`, which takes
+// the device interface path and activates it, and `AudioClient::from_raw`,
+// which wraps an interface the caller activated with bindings of its own.
 //
 // There is no WinRT here. What those classes hand over is a device interface path for
 // `ActivateAudioInterfaceAsync`, and that path is built from the same endpoint id an
 // `IMMDevice` reports, so `interface_path` below produces what `DeviceInformation.Id`
 // would have given and the test takes the same route without pulling the WinRT
 // projections into the suite. The completion handler is a copy of the private one in
-// the library, which is the point: it is what a caller has to write.
+// the library, which is the point: it is what a caller of `from_raw` has to write.
 
+use crate::bindings::{
+    ActivateAudioInterfaceAsync, DEVINTERFACE_AUDIO_CAPTURE, DEVINTERFACE_AUDIO_RENDER,
+    ERROR_FILE_NOT_FOUND, FACILITY_WIN32, IActivateAudioInterfaceAsyncOperation,
+    IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
+    IAudioClient, S_OK,
+};
 use crate::support;
 use std::sync::{Arc, Condvar, Mutex};
 use wasapi::*;
-use windows::Win32::Foundation::E_INVALIDARG;
-use windows::Win32::Media::Audio::{
-    ActivateAudioInterfaceAsync, DEVINTERFACE_AUDIO_CAPTURE, DEVINTERFACE_AUDIO_RENDER,
-    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
-    IActivateAudioInterfaceCompletionHandler_Impl,
-};
-use windows::core::{HRESULT, Interface, PCWSTR, Ref, implement};
+use windows_core::{Interface, PCWSTR, Ref, implement};
+
+/// `HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)`, which windows-core has no function for.
+const FILE_NOT_FOUND: HRESULT =
+    HRESULT::from_components(1, FACILITY_WIN32 as u32, ERROR_FILE_NOT_FOUND as u32);
 
 /// Signals the waiting thread when the activation has finished.
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct Handler(Arc<(Mutex<bool>, Condvar)>);
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
-    fn ActivateCompleted(
-        &self,
-        _operation: Ref<IActivateAudioInterfaceAsyncOperation>,
-    ) -> windows::core::Result<()> {
+    fn ActivateCompleted(&self, _operation: Ref<IActivateAudioInterfaceAsyncOperation>) -> HRESULT {
         let (lock, cvar) = &*self.0;
         *lock.lock().unwrap() = true;
         cvar.notify_one();
-        Ok(())
+        S_OK
     }
 }
 
@@ -59,12 +62,12 @@ fn interface_path(id: &str, direction: Direction) -> String {
     format!("\\\\?\\SWD#MMDEVAPI#{id}#{{{class:?}}}")
 }
 
-/// Activate an [IAudioClient] on the endpoint with the given id, the long way round.
+/// Activate an `IAudioClient` on the endpoint with the given id, the long way round.
 ///
 /// Blocks until the activation completes. No timeout: the callback is made by the
 /// audio service, and if that never answers the test harness hanging is a clearer
 /// signal than a spurious failure would be.
-fn activate(id: &str, direction: Direction) -> windows::core::Result<IAudioClient> {
+fn activate(id: &str, direction: Direction) -> windows_core::Result<IAudioClient> {
     let path = interface_path(id, direction);
     println!("activating {path}");
     let path: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
@@ -84,7 +87,7 @@ fn activate(id: &str, direction: Direction) -> windows::core::Result<IAudioClien
 
     let mut client = None;
     let mut result = HRESULT::default();
-    unsafe { operation.GetActivateResult(&mut result, &mut client)? };
+    unsafe { operation.GetActivateResult(&mut result, &mut client).ok()? };
     result.ok()?;
     // Safe to unwrap once the result above is checked.
     client.unwrap().cast()
@@ -106,7 +109,10 @@ fn activated_client_renders() {
 
     // The endpoint is a render endpoint, so that is what the direction describes,
     // and the stream direction passed to initialize_client is Render as well.
-    let mut client = AudioClient::from_iaudioclient(interface, Direction::Render);
+    // The wrapper takes a reference of its own, so the interface can go right away.
+    let mut client = unsafe { AudioClient::from_raw(interface.as_raw(), Direction::Render) }
+        .expect("AudioClient::from_raw failed");
+    drop(interface);
     let format = client.get_mixformat().unwrap();
     let (def_period, _min_period) = client.get_device_period().unwrap();
     let mode = support::mode_for(
@@ -134,7 +140,8 @@ fn activated_client_reports_its_state() {
     let id = fixture.cable.capture.get_id().unwrap();
     let interface = activate(&id, Direction::Capture).expect("ActivateAudioInterfaceAsync failed");
 
-    let mut client = AudioClient::from_iaudioclient(interface, Direction::Capture);
+    let mut client = unsafe { AudioClient::from_raw(interface.as_raw(), Direction::Capture) }
+        .expect("AudioClient::from_raw failed");
     assert_eq!(client.get_direction(), Direction::Capture);
     assert_eq!(client.get_sharemode(), None);
     assert_eq!(client.get_timing_mode(), None);
@@ -156,6 +163,103 @@ fn activated_client_reports_its_state() {
     assert_eq!(client.get_direction(), Direction::Capture);
     assert_eq!(client.get_sharemode(), Some(ShareMode::Shared));
     assert_eq!(client.get_timing_mode(), Some(TimingMode::Polling));
+}
+
+/// A client from a device interface path reports the direction it was given,
+/// and streams in shared mode in both directions.
+#[test]
+fn device_path_client_streams() {
+    let Some(fixture) = support::fixture() else {
+        return;
+    };
+    for (device, direction) in [
+        (&fixture.cable.render, Direction::Render),
+        (&fixture.cable.capture, Direction::Capture),
+    ] {
+        let path = interface_path(&device.get_id().unwrap(), direction);
+        println!("activating {path}");
+        let mut client =
+            AudioClient::from_device_path(&path, direction).expect("from_device_path failed");
+        assert_eq!(client.get_direction(), direction);
+        assert_eq!(client.get_sharemode(), None);
+        assert_eq!(client.get_timing_mode(), None);
+
+        let format = client.get_mixformat().unwrap();
+        let (def_period, _min_period) = client.get_device_period().unwrap();
+        let mode = support::mode_for(
+            &client,
+            ShareMode::Shared,
+            TimingMode::Events,
+            def_period,
+            &format,
+        )
+        .unwrap();
+        client
+            .initialize_client(&format, direction, mode, None)
+            .unwrap();
+
+        let what = format!("device interface {direction:?}");
+        let run = match direction {
+            Direction::Render => support::render_for(&client, &format, support::RUN_TIME),
+            Direction::Capture => support::capture_for(&client, &format, support::RUN_TIME),
+        }
+        .unwrap();
+        support::assert_rate(&run, &format, &what);
+    }
+}
+
+/// Exclusive mode works on a client from a device interface path, as the documentation
+/// of `from_device_path` says, unlike on an auto-routed one.
+///
+/// Only event driven timing on the render side: the claim is about the activation
+/// route, and the timing modes are covered in full by `streams`.
+#[test]
+fn device_path_client_allows_exclusive() {
+    let Some(fixture) = support::fixture() else {
+        return;
+    };
+    let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
+    let mut client = AudioClient::from_device_path(&path, Direction::Render).unwrap();
+    let wanted = WaveFormat::new(16, 16, SampleType::Int, 48000, 2, None);
+    let format = match client.is_supported_exclusive_with_quirks(&wanted) {
+        Ok(format) => format,
+        Err(e) => {
+            support::skip(&format!("the cable takes no exclusive format: {e}"));
+            return;
+        }
+    };
+    let (def_period, _min_period) = client.get_device_period().unwrap();
+    let mode = support::mode_for(
+        &client,
+        ShareMode::Exclusive,
+        TimingMode::Events,
+        def_period,
+        &format,
+    )
+    .unwrap();
+    client
+        .initialize_client(&format, Direction::Render, mode, None)
+        .expect("exclusive mode failed on a device path client");
+    assert_eq!(client.get_sharemode(), Some(ShareMode::Exclusive));
+
+    let run = support::render_for(&client, &format, support::RUN_TIME).unwrap();
+    support::assert_rate(&run, &format, "device interface exclusive render");
+}
+
+/// The bare endpoint id is not a device interface path, and activating it fails with
+/// `ERROR_FILE_NOT_FOUND` as the documentation says.
+#[test]
+fn device_path_client_rejects_bare_endpoint_id() {
+    let Some(fixture) = support::fixture() else {
+        return;
+    };
+    let id = fixture.cable.render.get_id().unwrap();
+    let error = AudioClient::from_device_path(&id, Direction::Render)
+        .expect_err("the bare endpoint id was accepted as a path");
+    assert!(
+        support::is_hresult(&error, FILE_NOT_FOUND),
+        "gave {error}, expected ERROR_FILE_NOT_FOUND"
+    );
 }
 
 /// The default device of a direction, or `None` after a skip note when there is none.
