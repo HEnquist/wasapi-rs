@@ -147,7 +147,7 @@ fn main() -> Res<()> {
             .build(),
     );
 
-    initialize_mta().ok()?;
+    windows_core::init_mta()?;
 
     let (tx_play, rx_play): (
         std::sync::mpsc::SyncSender<Vec<u8>>,

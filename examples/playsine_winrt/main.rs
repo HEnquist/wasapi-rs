@@ -40,7 +40,7 @@ fn main() {
             .build(),
     );
 
-    // There is no initialize_mta here. The first use of a WinRT class sets up the
+    // There is no init_mta here. The first use of a WinRT class sets up the
     // multithreaded apartment of the process, and a thread that has not initialised
     // COM itself then runs in the implicit MTA, which is enough for the activation.
     // A thread that has to be in a single-threaded apartment, such as a UI thread,

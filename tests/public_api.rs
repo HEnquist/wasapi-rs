@@ -27,7 +27,7 @@ fn expect_no_devices() -> bool {
 /// a bare Windows runner.
 #[test]
 fn enumerator_works_without_any_device() {
-    initialize_mta().ok().unwrap();
+    windows_core::init_mta().unwrap();
     let enumerator = DeviceEnumerator::new().expect("DeviceEnumerator::new failed");
 
     for direction in [Direction::Render, Direction::Capture] {
