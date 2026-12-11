@@ -217,7 +217,7 @@ impl Role {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum StreamMode {
     /// Shared mode using polling for timing.
-    /// The parameters that can be set are the device buffer duration (in units on 100 ns)
+    /// The parameters that can be set are the device buffer duration (in units of 100 ns)
     /// and whether automatic format conversion should be enabled.
     /// The audio engine decides the period, and this cannot be changed.
     PollingShared {
@@ -231,9 +231,17 @@ pub enum StreamMode {
         period_hns: i64,
     },
     /// Shared mode using event driven timing.
-    /// The parameters that can be set are the device buffer duration (in units on 100 ns)
+    /// The parameters that can be set are the device buffer duration (in units of 100 ns)
     /// and whether automatic format conversion should be enabled.
     /// The audio engine decides the period, and this cannot be changed.
+    ///
+    /// The [IAudioClient::Initialize](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize)
+    /// docs say the buffer duration must be 0 in this mode.
+    /// Windows does not enforce this, and uses a nonzero value as the requested buffer size.
+    /// The buffer gets the larger of the request and the engine minimum,
+    /// while events still arrive once per engine period.
+    /// Use 0 for the minimum buffer, or a larger value for more headroom.
+    /// Note that the larger buffer relies on behaviour that Microsoft does not document.
     EventsShared {
         autoconvert: bool,
         buffer_duration_hns: i64,
