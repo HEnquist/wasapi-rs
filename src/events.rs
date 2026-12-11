@@ -343,13 +343,36 @@ impl IAudioSessionEvents_Impl for AudioSessionEvents_Impl {
     }
 }
 
+/// The key of a device property, mirroring a
+/// [PROPERTYKEY](https://learn.microsoft.com/en-us/windows/win32/api/wtypes/ns-wtypes-propertykey).
+///
+/// The `PKEY_XXX` constants of the Windows headers are keys like this,
+/// for example `PKEY_Device_FriendlyName` is
+/// `{a45c254e-df1c-4efd-8020-67d146a850e0}` with `pid` 14.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct PropertyKey {
+    /// The format id, which groups related properties.
+    pub fmtid: GUID,
+    /// The property id within the group.
+    pub pid: u32,
+}
+
+impl PropertyKey {
+    fn from_raw(key: &PROPERTYKEY) -> Self {
+        PropertyKey {
+            fmtid: key.fmtid,
+            pid: key.pid,
+        }
+    }
+}
+
 /// A structure holding the callbacks for device change notifications
 pub struct DeviceEventCallbacks {
     device_state: OptionBox<dyn Fn(String, DeviceState) + Send + Sync>,
     device_added: OptionBox<dyn Fn(String) + Send + Sync>,
     device_removed: OptionBox<dyn Fn(String) + Send + Sync>,
     default_device: OptionBox<dyn Fn(Direction, Role, Option<String>) + Send + Sync>,
-    property_value: OptionBox<dyn Fn(String, PROPERTYKEY) + Send + Sync>,
+    property_value: OptionBox<dyn Fn(String, PropertyKey) + Send + Sync>,
 }
 
 impl Default for DeviceEventCallbacks {
@@ -435,7 +458,7 @@ impl DeviceEventCallbacks {
     /// The parameters are the device id and the key of the changed property.
     pub fn set_property_value_callback(
         &mut self,
-        c: impl Fn(String, PROPERTYKEY) + 'static + Sync + Send,
+        c: impl Fn(String, PropertyKey) + 'static + Sync + Send,
     ) {
         self.property_value = Some(Box::new(c));
     }
@@ -541,7 +564,7 @@ impl IMMNotificationClient_Impl for NotificationClient_Impl {
         };
         trace!("Property {key:?} changed for device {id}");
         if let Some(callback) = &self.callbacks.property_value {
-            callback(id, *key);
+            callback(id, PropertyKey::from_raw(key));
         }
         S_OK
     }
