@@ -87,9 +87,12 @@ const CUSTOM_SPEAKER_6POINT1: u32 = KSAUDIO_SPEAKER_5POINT1 | SPEAKER_BACK_CENTE
 const CUSTOM_SPEAKER_6POINT1_SURROUND: u32 = KSAUDIO_SPEAKER_5POINT1_SURROUND | SPEAKER_BACK_CENTER;
 
 /// Struct wrapping a [WAVEFORMATEXTENSIBLE](https://docs.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible) format descriptor.
+///
+/// The fields are read through the getters, and [WaveFormat::as_raw] gives a pointer
+/// to the whole structure.
 #[derive(Clone)]
 pub struct WaveFormat {
-    pub wave_fmt: WAVEFORMATEXTENSIBLE,
+    pub(crate) wave_fmt: WAVEFORMATEXTENSIBLE,
 }
 
 impl fmt::Debug for WaveFormat {
