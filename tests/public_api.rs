@@ -27,7 +27,7 @@ fn expect_no_devices() -> bool {
 /// a bare Windows runner.
 #[test]
 fn enumerator_works_without_any_device() {
-    initialize_mta().ok().unwrap();
+    windows_core::init_mta().unwrap();
     let enumerator = DeviceEnumerator::new().expect("DeviceEnumerator::new failed");
 
     for direction in [Direction::Render, Direction::Capture] {
@@ -267,5 +267,115 @@ fn client_properties_accumulate_options() {
         format!("{raw:?}"),
         format!("{twice:?}"),
         "setting the same option twice changed the result"
+    );
+}
+
+/// A null raw pointer is refused with `E_POINTER` rather than dereferenced.
+///
+/// The check is the crate's own and happens before anything reaches Windows,
+/// so it needs no device and no COM.
+#[test]
+fn null_raw_pointers_are_refused() {
+    let is_e_pointer =
+        |error: &WasapiError| matches!(error, WasapiError::Windows(e) if e.code() == E_POINTER);
+
+    let device = unsafe { Device::from_raw(std::ptr::null_mut()) };
+    assert!(
+        matches!(&device, Err(e) if is_e_pointer(e)),
+        "Device::from_raw(null) did not give E_POINTER"
+    );
+
+    let client = unsafe { AudioClient::from_raw(std::ptr::null_mut(), Direction::Render) };
+    assert!(
+        matches!(&client, Err(e) if is_e_pointer(e)),
+        "AudioClient::from_raw(null) did not give E_POINTER"
+    );
+}
+
+/// The exported subformat constants are the ones the crate maps to sample types.
+///
+/// A caller compares a raw subformat against these, so they have to agree with
+/// what [DataRange::sample_type] does with the same GUID.
+#[test]
+fn subformat_constants_match_sample_types() {
+    let range = |subformat| DataRange {
+        max_channels: 2,
+        min_bits_per_sample: 16,
+        max_bits_per_sample: 32,
+        min_samplerate: 44100,
+        max_samplerate: 48000,
+        subformat,
+    };
+    assert_eq!(
+        range(KSDATAFORMAT_SUBTYPE_PCM).sample_type(),
+        Some(SampleType::Int)
+    );
+    assert_eq!(
+        range(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT).sample_type(),
+        Some(SampleType::Float)
+    );
+    assert_eq!(range(GUID::zeroed()).sample_type(), None);
+}
+
+/// A format read back through its own raw pointer is the same format.
+///
+/// Covers both layouts behind the pointer: the extensible one from [WaveFormat::new],
+/// and the plain `WAVEFORMATEX` one from [WaveFormat::to_waveformatex].
+#[test]
+fn wave_format_round_trips_through_raw() {
+    let extensible = WaveFormat::new(24, 20, SampleType::Int, 96000, 6, Some(0x3f));
+    let plain = WaveFormat::new(16, 16, SampleType::Int, 44100, 2, None)
+        .to_waveformatex()
+        .unwrap();
+    for format in [extensible, plain] {
+        let again = unsafe { WaveFormat::parse(format.as_raw()) }.unwrap();
+        assert_eq!(again.get_bitspersample(), format.get_bitspersample());
+        assert_eq!(
+            again.get_validbitspersample(),
+            format.get_validbitspersample()
+        );
+        assert_eq!(again.get_samplespersec(), format.get_samplespersec());
+        assert_eq!(again.get_nchannels(), format.get_nchannels());
+        assert_eq!(again.get_dwchannelmask(), format.get_dwchannelmask());
+        assert_eq!(
+            again.get_subformat().unwrap(),
+            format.get_subformat().unwrap()
+        );
+    }
+}
+
+/// The wrappers of agile objects can be sent to and shared with other threads.
+///
+/// A compile time check, it fails to build rather than at run time.
+/// That the objects really are agile is checked in `tests/device/agility.rs`.
+#[test]
+fn agile_wrappers_are_send_and_sync() {
+    fn send_and_sync<T: Send + Sync>() {}
+    send_and_sync::<DeviceEnumerator>();
+    send_and_sync::<DeviceEventRegistration>();
+    send_and_sync::<AudioClient>();
+    send_and_sync::<AudioRenderClient>();
+    send_and_sync::<AudioCaptureClient>();
+    send_and_sync::<AudioClock>();
+    send_and_sync::<AudioSessionManager>();
+    send_and_sync::<AudioSessionEnumerator>();
+    send_and_sync::<AudioSessionControl>();
+    send_and_sync::<EventRegistration>();
+    send_and_sync::<AudioMeterInformation>();
+    send_and_sync::<AudioEffectsManager>();
+    send_and_sync::<AcousticEchoCancellationControl>();
+    send_and_sync::<Handle>();
+}
+
+/// A device interface path with a nul in it is rejected before anything reaches Windows,
+/// rather than being passed on cut short at the nul.
+#[test]
+fn device_interface_path_with_nul_is_rejected() {
+    let path = "\\\\?\\SWD#MMDEVAPI#\0{0.0.0.00000000}";
+    let error = AudioClient::from_device_path(path, Direction::Render)
+        .expect_err("a path with a nul was accepted");
+    assert!(
+        matches!(&error, WasapiError::Windows(e) if e.code() == E_INVALIDARG),
+        "expected E_INVALIDARG, got {error}"
     );
 }

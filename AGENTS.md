@@ -82,7 +82,7 @@ When working in `tests/device/`, keep these rules:
   isolate them.
 
 The existing fixture in `tests/device/support.rs` is the model.
-It serialises access to the virtual cable, initialises COM once per test thread,
+It serialises access to the virtual cable, initialises COM,
 and deliberately avoids turning the suite into an audio application.
 
 ## Crate docstrings
