@@ -365,7 +365,9 @@ fn agile_wrappers_are_send_and_sync() {
     send_and_sync::<AudioEffectsManager>();
     send_and_sync::<AcousticEchoCancellationControl>();
     send_and_sync::<Handle>();
-    send_and_sync::<PendingActivation>();
+    send_and_sync::<PendingActivation<AudioClient>>();
+    send_and_sync::<PendingActivation<AudioMeterInformation>>();
+    send_and_sync::<PendingActivation<AudioSessionManager>>();
 }
 
 /// A device interface path with a nul in it is rejected before anything reaches Windows,

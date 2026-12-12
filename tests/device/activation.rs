@@ -7,6 +7,8 @@
 //
 // The `pending_activation` tests cover `PendingActivation`, which all the blocking
 // constructors are built on: awaiting it, and dropping it before it is done.
+// The `device_path_meter` and `device_path_session_manager` tests cover the other
+// interfaces that a device interface path can be activated as.
 //
 // The rest covers the two ways in for a device found by some other means than the
 // `DeviceCollection`, for instance through the WinRT `MediaDevice` and
@@ -324,7 +326,7 @@ fn pending_activation_awaits() {
         return;
     };
     let path = interface_path(&fixture.cable.capture.get_id().unwrap(), Direction::Capture);
-    let pending = PendingActivation::device_path(&path, Direction::Capture)
+    let pending = AudioClient::start_from_device_path(&path, Direction::Capture)
         .expect("starting the activation failed");
     let client = block_on(pending).expect("the activation failed");
     assert_eq!(client.get_direction(), Direction::Capture);
@@ -344,16 +346,60 @@ fn pending_activation_can_be_dropped() {
     };
     let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
     for _ in 0..10 {
-        drop(PendingActivation::device_path(&path, Direction::Render).unwrap());
+        drop(AudioClient::start_from_device_path(&path, Direction::Render).unwrap());
     }
-    drop(PendingActivation::default_device(Direction::Render).unwrap());
-    drop(PendingActivation::application_loopback(std::process::id(), false).unwrap());
+    drop(AudioClient::start_default_device_client(Direction::Render).unwrap());
+    drop(AudioClient::start_application_loopback_client(std::process::id(), false).unwrap());
+    drop(AudioMeterInformation::start_from_device_path(&path).unwrap());
+    drop(AudioSessionManager::start_from_device_path(&path).unwrap());
     std::thread::sleep(Duration::from_millis(200));
-    let client = PendingActivation::device_path(&path, Direction::Render)
-        .unwrap()
-        .wait()
+    let client = AudioClient::from_device_path(&path, Direction::Render)
         .expect("activation failed after dropped ones");
     client.get_mixformat().expect("the client does not answer");
+}
+
+/// A meter from a device interface path meters the same channels as one from the device.
+#[test]
+fn device_path_meter() {
+    let Some(fixture) = support::fixture() else {
+        return;
+    };
+    for (device, direction) in [
+        (&fixture.cable.render, Direction::Render),
+        (&fixture.cable.capture, Direction::Capture),
+    ] {
+        let path = interface_path(&device.get_id().unwrap(), direction);
+        let meter = AudioMeterInformation::from_device_path(&path).expect("meter from path failed");
+        let from_device = device.get_audiometerinformation().unwrap();
+        assert_eq!(
+            meter.get_metering_channel_count().unwrap(),
+            from_device.get_metering_channel_count().unwrap(),
+            "{direction:?}"
+        );
+        meter.get_peak_value().expect("the meter does not answer");
+    }
+}
+
+/// A session manager from a device interface path enumerates sessions.
+#[test]
+fn device_path_session_manager() {
+    let Some(fixture) = support::fixture() else {
+        return;
+    };
+    for (device, direction) in [
+        (&fixture.cable.render, Direction::Render),
+        (&fixture.cable.capture, Direction::Capture),
+    ] {
+        let path = interface_path(&device.get_id().unwrap(), direction);
+        let manager =
+            AudioSessionManager::from_device_path(&path).expect("session manager from path failed");
+        let sessions = manager
+            .get_audiosessionenumerator()
+            .expect("no session enumerator");
+        sessions
+            .get_count()
+            .expect("the enumerator does not answer");
+    }
 }
 
 /// The default device of a direction, or `None` after a skip note when there is none.

@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod activation;
 mod api;
 mod bindings;
 mod capabilities;
@@ -7,6 +8,7 @@ mod dataranges;
 mod errors;
 mod events;
 mod waveformat;
+pub use activation::*;
 pub use api::*;
 pub use capabilities::*;
 pub use dataranges::*;
