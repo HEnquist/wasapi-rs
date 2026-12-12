@@ -1,7 +1,7 @@
 //! Activation through `ActivateAudioInterfaceAsync`, and the [PendingActivation] it gives.
 //!
 //! The public constructors live on the types they make, as pairs of a blocking one and
-//! a `start_` one. They pass in the interface to activate and a closure that wraps it.
+//! a `_nonblocking` one. They pass in the interface to activate and a closure that wraps it.
 
 use crate::api::{WasapiRes, take_pwstr};
 use crate::bindings::{
@@ -174,8 +174,8 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
 /// Each of them comes in two forms.
 /// The blocking one, for example [AudioClient::from_device_path](crate::AudioClient::from_device_path),
 /// waits until it is done.
-/// The one with a `start_` prefix, for example
-/// [AudioClient::start_from_device_path](crate::AudioClient::start_from_device_path),
+/// The one with a `_nonblocking` suffix, for example
+/// [AudioClient::from_device_path_nonblocking](crate::AudioClient::from_device_path_nonblocking),
 /// starts the same activation and returns a [PendingActivation] right away.
 /// The result is then had with `.await` or with [PendingActivation::wait].
 ///
@@ -188,7 +188,8 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
 ///
 /// The activation is started on the calling thread,
 /// which must have COM initialised as for the blocking constructors.
-/// Errors from starting it are returned right away, as an `Err` from the `start_` constructor.
+/// Errors from starting it are returned right away,
+/// as an `Err` from the `_nonblocking` constructor.
 /// The result is collected by the completion handler, which Windows calls on a worker thread
 /// in the MTA.
 /// The thread that polls the future, or calls [PendingActivation::wait],
@@ -207,7 +208,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
 ///
 /// async fn open_default_capture() -> Result<AudioClient, WasapiError> {
 ///     // Starts the activation on the calling thread.
-///     let pending = AudioClient::start_default_device_client(Direction::Capture)?;
+///     let pending = AudioClient::new_default_device_client_nonblocking(Direction::Capture)?;
 ///     // Suspends the task until the activation completes.
 ///     pending.await
 /// }

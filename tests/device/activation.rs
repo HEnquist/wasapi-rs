@@ -326,7 +326,7 @@ fn pending_activation_awaits() {
         return;
     };
     let path = interface_path(&fixture.cable.capture.get_id().unwrap(), Direction::Capture);
-    let pending = AudioClient::start_from_device_path(&path, Direction::Capture)
+    let pending = AudioClient::from_device_path_nonblocking(&path, Direction::Capture)
         .expect("starting the activation failed");
     let client = block_on(pending).expect("the activation failed");
     assert_eq!(client.get_direction(), Direction::Capture);
@@ -346,12 +346,15 @@ fn pending_activation_can_be_dropped() {
     };
     let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
     for _ in 0..10 {
-        drop(AudioClient::start_from_device_path(&path, Direction::Render).unwrap());
+        drop(AudioClient::from_device_path_nonblocking(&path, Direction::Render).unwrap());
     }
-    drop(AudioClient::start_default_device_client(Direction::Render).unwrap());
-    drop(AudioClient::start_application_loopback_client(std::process::id(), false).unwrap());
-    drop(AudioMeterInformation::start_from_device_path(&path).unwrap());
-    drop(AudioSessionManager::start_from_device_path(&path).unwrap());
+    drop(AudioClient::new_default_device_client_nonblocking(Direction::Render).unwrap());
+    drop(
+        AudioClient::new_application_loopback_client_nonblocking(std::process::id(), false)
+            .unwrap(),
+    );
+    drop(AudioMeterInformation::from_device_path_nonblocking(&path).unwrap());
+    drop(AudioSessionManager::from_device_path_nonblocking(&path).unwrap());
     std::thread::sleep(Duration::from_millis(200));
     let client = AudioClient::from_device_path(&path, Direction::Render)
         .expect("activation failed after dropped ones");

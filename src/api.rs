@@ -888,7 +888,7 @@ impl AudioClient {
     /// must called in a COM Single-Threaded Apartment (STA).
     ///
     /// This blocks until the activation is done.
-    /// [AudioClient::start_application_loopback_client] starts it without waiting.
+    /// [AudioClient::new_application_loopback_client_nonblocking] starts it without waiting.
     ///
     /// Additionally when calling [AudioClient::initialize_client] on the client returned by this method,
     /// the caller must use [Direction::Capture], and [ShareMode::Shared].
@@ -935,12 +935,12 @@ impl AudioClient {
     /// ).unwrap();
     /// ```
     pub fn new_application_loopback_client(process_id: u32, include_tree: bool) -> WasapiRes<Self> {
-        Self::start_application_loopback_client(process_id, include_tree)?.wait()
+        Self::new_application_loopback_client_nonblocking(process_id, include_tree)?.wait()
     }
 
     /// Starts the activation of [AudioClient::new_application_loopback_client]
     /// and returns without waiting for it, see [PendingActivation].
-    pub fn start_application_loopback_client(
+    pub fn new_application_loopback_client_nonblocking(
         process_id: u32,
         include_tree: bool,
     ) -> WasapiRes<PendingActivation<Self>> {
@@ -976,7 +976,7 @@ impl AudioClient {
     /// The calling thread must have COM initialised,
     /// see [windows_core::init_mta] and [windows_core::init_sta].
     /// This blocks until the activation is done.
-    /// [AudioClient::start_default_device_client] starts it without waiting.
+    /// [AudioClient::new_default_device_client_nonblocking] starts it without waiting.
     ///
     /// The `direction` selects the default render or capture device,
     /// and is what [AudioClient::get_direction] reports until the client is initialised.
@@ -1019,12 +1019,14 @@ impl AudioClient {
     /// audio_client.initialize_client(&format, Direction::Render, mode, None).unwrap();
     /// ```
     pub fn new_default_device_client(direction: Direction) -> WasapiRes<Self> {
-        Self::start_default_device_client(direction)?.wait()
+        Self::new_default_device_client_nonblocking(direction)?.wait()
     }
 
     /// Starts the activation of [AudioClient::new_default_device_client]
     /// and returns without waiting for it, see [PendingActivation].
-    pub fn start_default_device_client(direction: Direction) -> WasapiRes<PendingActivation<Self>> {
+    pub fn new_default_device_client_nonblocking(
+        direction: Direction,
+    ) -> WasapiRes<PendingActivation<Self>> {
         PendingActivation::default_device(direction, move |client| {
             Self::activated(client, direction, None)
         })
@@ -1042,7 +1044,7 @@ impl AudioClient {
     /// [ActivateAudioInterfaceAsync](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-activateaudiointerfaceasync),
     /// which this method calls and waits for,
     /// so the caller needs no completion handler and no bindings for the activation.
-    /// [AudioClient::start_from_device_path] starts it without waiting.
+    /// [AudioClient::from_device_path_nonblocking] starts it without waiting.
     ///
     /// A path has the form `\\?\SWD#MMDEVAPI#{endpoint id}#{interface class}`,
     /// where the endpoint id is what [Device::get_id] returns for the same device,
@@ -1099,12 +1101,12 @@ impl AudioClient {
     /// audio_client.initialize_client(&format, Direction::Render, mode, None).unwrap();
     /// ```
     pub fn from_device_path(device_interface_path: &str, direction: Direction) -> WasapiRes<Self> {
-        Self::start_from_device_path(device_interface_path, direction)?.wait()
+        Self::from_device_path_nonblocking(device_interface_path, direction)?.wait()
     }
 
     /// Starts the activation of [AudioClient::from_device_path]
     /// and returns without waiting for it, see [PendingActivation].
-    pub fn start_from_device_path(
+    pub fn from_device_path_nonblocking(
         device_interface_path: &str,
         direction: Direction,
     ) -> WasapiRes<PendingActivation<Self>> {
@@ -1970,7 +1972,7 @@ impl AudioSessionManager {
     /// The path is the same as for [AudioClient::from_device_path], see there for its form,
     /// and the manager is activated with `ActivateAudioInterfaceAsync` in the same way.
     /// This blocks until the activation is done.
-    /// [AudioSessionManager::start_from_device_path] starts it without waiting.
+    /// [AudioSessionManager::from_device_path_nonblocking] starts it without waiting.
     ///
     /// There is no version for the default device.
     /// Windows hands out only the audio client interfaces for the default device class,
@@ -1979,12 +1981,12 @@ impl AudioSessionManager {
     /// The calling thread must have COM initialised,
     /// see [windows_core::init_mta] and [windows_core::init_sta].
     pub fn from_device_path(device_interface_path: &str) -> WasapiRes<Self> {
-        Self::start_from_device_path(device_interface_path)?.wait()
+        Self::from_device_path_nonblocking(device_interface_path)?.wait()
     }
 
     /// Starts the activation of [AudioSessionManager::from_device_path]
     /// and returns without waiting for it, see [PendingActivation].
-    pub fn start_from_device_path(
+    pub fn from_device_path_nonblocking(
         device_interface_path: &str,
     ) -> WasapiRes<PendingActivation<Self>> {
         PendingActivation::device_path(device_interface_path, |session_manager| {
@@ -2354,7 +2356,7 @@ impl AudioMeterInformation {
     /// The path is the same as for [AudioClient::from_device_path], see there for its form,
     /// and the meter is activated with `ActivateAudioInterfaceAsync` in the same way.
     /// This blocks until the activation is done.
-    /// [AudioMeterInformation::start_from_device_path] starts it without waiting.
+    /// [AudioMeterInformation::from_device_path_nonblocking] starts it without waiting.
     ///
     /// There is no version for the default device.
     /// Windows hands out only the audio client interfaces for the default device class,
@@ -2363,12 +2365,12 @@ impl AudioMeterInformation {
     /// The calling thread must have COM initialised,
     /// see [windows_core::init_mta] and [windows_core::init_sta].
     pub fn from_device_path(device_interface_path: &str) -> WasapiRes<Self> {
-        Self::start_from_device_path(device_interface_path)?.wait()
+        Self::from_device_path_nonblocking(device_interface_path)?.wait()
     }
 
     /// Starts the activation of [AudioMeterInformation::from_device_path]
     /// and returns without waiting for it, see [PendingActivation].
-    pub fn start_from_device_path(
+    pub fn from_device_path_nonblocking(
         device_interface_path: &str,
     ) -> WasapiRes<PendingActivation<Self>> {
         PendingActivation::device_path(device_interface_path, |meter| AudioMeterInformation {
