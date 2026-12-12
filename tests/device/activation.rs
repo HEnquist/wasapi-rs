@@ -5,6 +5,9 @@
 // devices are, which is not necessarily the cable, but they still take the fixture so
 // that they are serialised with the rest of the suite.
 //
+// The `pending_activation` tests cover `PendingActivation`, which all the blocking
+// constructors are built on: awaiting it, and dropping it before it is done.
+//
 // The rest covers the two ways in for a device found by some other means than the
 // `DeviceCollection`, for instance through the WinRT `MediaDevice` and
 // `DeviceInformation` classes: `AudioClient::from_device_path`, which takes
@@ -25,7 +28,10 @@ use crate::bindings::{
     IAudioClient, S_OK,
 };
 use crate::support;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
+use std::time::{Duration, Instant};
 use wasapi::*;
 use windows_core::{Interface, PCWSTR, Ref, implement};
 
@@ -260,6 +266,94 @@ fn device_path_client_rejects_bare_endpoint_id() {
         support::is_hresult(&error, FILE_NOT_FOUND),
         "gave {error}, expected ERROR_FILE_NOT_FOUND"
     );
+}
+
+/// How long [block_on] waits for a wake-up before it fails the test.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Poll a future to completion on this thread, parking in between.
+///
+/// The waker unparks the thread. A future that returns `Pending` and is then never
+/// woken fails the test instead of hanging it.
+fn block_on<F: Future>(future: F) -> F::Output {
+    struct Unpark {
+        thread: std::thread::Thread,
+        woken: AtomicBool,
+    }
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.wake_by_ref();
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.woken.store(true, Ordering::SeqCst);
+            self.thread.unpark();
+        }
+    }
+    let unpark = Arc::new(Unpark {
+        thread: std::thread::current(),
+        woken: AtomicBool::new(false),
+    });
+    let waker = Waker::from(unpark.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut future = std::pin::pin!(future);
+    // Printed, so the log shows whether the wake-up path was taken at all.
+    let mut polls = 0;
+    loop {
+        polls += 1;
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            println!("ready after {polls} polls");
+            return output;
+        }
+        let deadline = Instant::now() + WAKE_TIMEOUT;
+        while !unpark.woken.swap(false, Ordering::SeqCst) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !left.is_zero(),
+                "the future returned Pending and was never woken"
+            );
+            std::thread::park_timeout(left);
+        }
+    }
+}
+
+/// A pending activation completes when awaited, wakes the task that polled it,
+/// and gives a client with the state the constructor was told.
+#[test]
+fn pending_activation_awaits() {
+    let Some(fixture) = support::fixture() else {
+        return;
+    };
+    let path = interface_path(&fixture.cable.capture.get_id().unwrap(), Direction::Capture);
+    let pending = PendingActivation::device_path(&path, Direction::Capture)
+        .expect("starting the activation failed");
+    let client = block_on(pending).expect("the activation failed");
+    assert_eq!(client.get_direction(), Direction::Capture);
+    assert_eq!(client.get_sharemode(), None);
+    assert_eq!(client.get_timing_mode(), None);
+    client.get_mixformat().expect("the client does not answer");
+}
+
+/// A pending activation that is dropped before it is done does no harm.
+///
+/// The completion handler still runs after the drop, and owns what the activation needs.
+/// The sleep gives it time to run before the next activation on the same endpoint.
+#[test]
+fn pending_activation_can_be_dropped() {
+    let Some(fixture) = support::fixture() else {
+        return;
+    };
+    let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
+    for _ in 0..10 {
+        drop(PendingActivation::device_path(&path, Direction::Render).unwrap());
+    }
+    drop(PendingActivation::default_device(Direction::Render).unwrap());
+    drop(PendingActivation::application_loopback(std::process::id(), false).unwrap());
+    std::thread::sleep(Duration::from_millis(200));
+    let client = PendingActivation::device_path(&path, Direction::Render)
+        .unwrap()
+        .wait()
+        .expect("activation failed after dropped ones");
+    client.get_mixformat().expect("the client does not answer");
 }
 
 /// The default device of a direction, or `None` after a skip note when there is none.
