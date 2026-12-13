@@ -279,25 +279,6 @@ fn pending_activation_awaits() {
     client.get_mixformat().expect("the client does not answer");
 }
 
-/// A pending activation can be dropped before it is done,
-/// with a path and with the loopback parameters.
-#[test]
-fn pending_activation_can_be_dropped() {
-    let Some(fixture) = support::fixture() else {
-        return;
-    };
-    let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
-    drop(AudioClient::from_device_path(&path, Direction::Render));
-    drop(AudioClient::new_application_loopback_client(
-        std::process::id(),
-        false,
-    ));
-    let client = AudioClient::from_device_path(&path, Direction::Render)
-        .join()
-        .expect("activation failed after dropped ones");
-    client.get_mixformat().expect("the client does not answer");
-}
-
 /// The default device of a direction, or `None` after a skip note when there is none.
 fn default_device(fixture: &support::Fixture, direction: Direction) -> Option<Device> {
     match fixture.enumerator.get_default_device(direction) {

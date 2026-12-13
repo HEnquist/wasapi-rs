@@ -991,50 +991,40 @@ pub struct PendingActivation {
 }
 
 impl PendingActivation {
-    fn new(slot: Slot) -> Self {
-        let activation = Activation {
-            slot: Mutex::new(slot),
-            done: Condvar::new(),
-        };
-        PendingActivation {
-            activation: Arc::new(activation),
-        }
-    }
-
     /// Start activating an [AudioClient]. `params` are for process loopback only.
+    /// An error in `path` becomes the result without starting anything.
     fn start(
-        path: HSTRING,
+        path: WasapiRes<HSTRING>,
         params: Option<Box<LoopbackParams>>,
         direction: Direction,
         sharemode: Option<ShareMode>,
     ) -> Self {
-        let pending = Self::new(Slot::Pending(None));
-        let path_ptr = PCWSTR(path.as_ptr());
-        let prop = params.as_ref().map(|p| ptr::from_ref(&p.prop));
-        let handler: IActivateAudioInterfaceCompletionHandler = Handler {
-            activation: pending.activation.clone(),
-            direction,
-            sharemode,
-            _path: path,
-            _params: params,
-        }
-        .into();
-        // Windows holds a reference to the handler until the activation completes,
-        // so neither it nor the operation is kept here.
-        if let Err(e) =
-            unsafe { ActivateAudioInterfaceAsync(path_ptr, &IAudioClient::IID, prop, &handler) }
-        {
-            *pending.activation.lock() = Slot::Ready(Err(e.into()));
+        let pending = PendingActivation {
+            activation: Arc::new(Activation {
+                slot: Mutex::new(Slot::Pending(None)),
+                done: Condvar::new(),
+            }),
+        };
+        let started = path.and_then(|path| {
+            let path_ptr = PCWSTR(path.as_ptr());
+            let prop = params.as_ref().map(|p| ptr::from_ref(&p.prop));
+            let handler: IActivateAudioInterfaceCompletionHandler = Handler {
+                activation: pending.activation.clone(),
+                direction,
+                sharemode,
+                _path: path,
+                _params: params,
+            }
+            .into();
+            // Windows holds a reference to the handler until the activation completes,
+            // so neither it nor the operation is kept here.
+            unsafe { ActivateAudioInterfaceAsync(path_ptr, &IAudioClient::IID, prop, &handler) }?;
+            Ok(())
+        });
+        if let Err(e) = started {
+            *pending.activation.lock() = Slot::Ready(Err(e));
         }
         pending
-    }
-
-    /// Start activating an [AudioClient] on a device interface path.
-    fn on_path(path: WasapiRes<HSTRING>, direction: Direction) -> Self {
-        match path {
-            Ok(path) => Self::start(path, None, direction, None),
-            Err(e) => Self::new(Slot::Ready(Err(e))),
-        }
     }
 
     /// Block until the activation is done, and return the client.
@@ -1080,6 +1070,7 @@ pub struct AudioClient {
 
 impl AudioClient {
     /// Creates a loopback capture [AudioClient] for a specific process.
+    /// The client comes from the returned [PendingActivation].
     ///
     /// `include_tree` is equivalent to [PROCESS_LOOPBACK_MODE](https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ne-audioclientactivationparams-process_loopback_mode).
     /// If true, the loopback capture client will capture audio from the target process and all its child processes,
@@ -1174,12 +1165,13 @@ impl AudioClient {
         // SAFETY: the constant is a valid nul terminated string.
         let path = HSTRING::from_wide(unsafe { VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK.as_wide() });
         let sharemode = Some(ShareMode::Shared);
-        PendingActivation::start(path, Some(params), Direction::Render, sharemode)
+        PendingActivation::start(Ok(path), Some(params), Direction::Render, sharemode)
     }
 
     /// Creates an [AudioClient] on the default device of a direction,
     /// with [automatic stream routing](https://learn.microsoft.com/en-us/windows/win32/coreaudio/automatic-stream-routing).
     /// This needs Windows 10 version 1607 or later.
+    /// The client comes from the returned [PendingActivation].
     ///
     /// A client made this way is not tied to one endpoint.
     /// When the default device changes, Windows moves the stream over to the new one.
@@ -1243,7 +1235,7 @@ impl AudioClient {
             .map_err(WasapiError::from)
             .and_then(take_pwstr)
             .map(HSTRING::from);
-        PendingActivation::on_path(path, direction)
+        PendingActivation::start(path, None, direction, None)
     }
 
     /// Creates an [AudioClient] on the device with the given device interface path.
@@ -1322,7 +1314,7 @@ impl AudioClient {
         } else {
             Ok(HSTRING::from(device_interface_path))
         };
-        PendingActivation::on_path(path, direction)
+        PendingActivation::start(path, None, direction, None)
     }
 
     /// Build an [AudioClient] from a raw COM interface pointer to an audio client

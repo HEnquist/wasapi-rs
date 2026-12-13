@@ -346,7 +346,7 @@ fn loopback_capture_mechanics() {
 /// Process loopback capture activates, and is as limited as its documentation says.
 ///
 /// `new_application_loopback_client` is substantial hand-written code: it activates the
-/// interface asynchronously and waits on a condvar for a completion handler. The loop
+/// interface through a completion handler, with hand-built activation parameters. The loop
 /// over the non-functional methods turns the prose list in its doc comment into an
 /// executable one, which already caught one claim that had gone stale.
 #[test]
