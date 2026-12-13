@@ -381,3 +381,14 @@ fn device_interface_path_with_nul_is_rejected() {
         "expected E_INVALIDARG, got {error}"
     );
 }
+
+/// An error from starting an activation comes out of the first poll.
+#[test]
+fn pending_activation_start_error_is_awaited() {
+    let pending = AudioClient::from_device_path("\0", Direction::Render);
+    let error = pollster::block_on(pending).expect_err("a path with a nul was accepted");
+    assert!(
+        matches!(&error, WasapiError::Windows(e) if e.code() == E_INVALIDARG),
+        "expected E_INVALIDARG, got {error}"
+    );
+}

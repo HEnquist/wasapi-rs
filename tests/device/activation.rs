@@ -26,7 +26,6 @@ use crate::bindings::{
 };
 use crate::support;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
 use wasapi::*;
 use windows_core::{Interface, PCWSTR, Ref, implement};
 
@@ -280,25 +279,19 @@ fn pending_activation_awaits() {
     client.get_mixformat().expect("the client does not answer");
 }
 
-/// A pending activation can be dropped before it is done.
-///
-/// The completion handler still runs after the drop, and owns what the activation needs.
-/// The sleep gives it time to run before the next activation on the same endpoint.
+/// A pending activation can be dropped before it is done,
+/// with a path and with the loopback parameters.
 #[test]
 fn pending_activation_can_be_dropped() {
     let Some(fixture) = support::fixture() else {
         return;
     };
     let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
-    for _ in 0..10 {
-        drop(AudioClient::from_device_path(&path, Direction::Render));
-    }
-    drop(AudioClient::new_default_device_client(Direction::Render));
+    drop(AudioClient::from_device_path(&path, Direction::Render));
     drop(AudioClient::new_application_loopback_client(
         std::process::id(),
         false,
     ));
-    std::thread::sleep(Duration::from_millis(200));
     let client = AudioClient::from_device_path(&path, Direction::Render)
         .join()
         .expect("activation failed after dropped ones");

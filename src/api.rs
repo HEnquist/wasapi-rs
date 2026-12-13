@@ -882,7 +882,6 @@ impl Device {
 }
 
 /// Process loopback activation parameters, and the `PROPVARIANT` that points at them.
-/// The completion handler owns them, since Windows does not say how long it reads them.
 struct LoopbackParams {
     params: AUDIOCLIENT_ACTIVATION_PARAMS,
     prop: PROPVARIANT,
@@ -925,11 +924,14 @@ impl Activation {
     }
 }
 
+/// The completion handler. It owns the path and the parameters,
+/// since Windows does not say how long it reads them.
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct Handler {
     activation: Arc<Activation>,
     direction: Direction,
     sharemode: Option<ShareMode>,
+    _path: HSTRING,
     _params: Option<Box<LoopbackParams>>,
 }
 
@@ -1000,29 +1002,27 @@ impl PendingActivation {
     }
 
     /// Start activating an [AudioClient]. `params` are for process loopback only.
-    ///
-    /// # Safety
-    ///
-    /// `path` must point to a nul terminated wide string.
-    unsafe fn start(
-        path: PCWSTR,
+    fn start(
+        path: HSTRING,
         params: Option<Box<LoopbackParams>>,
         direction: Direction,
         sharemode: Option<ShareMode>,
     ) -> Self {
         let pending = Self::new(Slot::Pending(None));
+        let path_ptr = PCWSTR(path.as_ptr());
         let prop = params.as_ref().map(|p| ptr::from_ref(&p.prop));
         let handler: IActivateAudioInterfaceCompletionHandler = Handler {
             activation: pending.activation.clone(),
             direction,
             sharemode,
+            _path: path,
             _params: params,
         }
         .into();
-        // Windows holds a reference to the handler, which owns the parameters,
-        // until the activation completes. So neither it nor the operation is kept here.
+        // Windows holds a reference to the handler until the activation completes,
+        // so neither it nor the operation is kept here.
         if let Err(e) =
-            unsafe { ActivateAudioInterfaceAsync(path, &IAudioClient::IID, prop, &handler) }
+            unsafe { ActivateAudioInterfaceAsync(path_ptr, &IAudioClient::IID, prop, &handler) }
         {
             *pending.activation.lock() = Slot::Ready(Err(e.into()));
         }
@@ -1032,7 +1032,7 @@ impl PendingActivation {
     /// Start activating an [AudioClient] on a device interface path.
     fn on_path(path: WasapiRes<HSTRING>, direction: Direction) -> Self {
         match path {
-            Ok(path) => unsafe { Self::start(PCWSTR(path.as_ptr()), None, direction, None) },
+            Ok(path) => Self::start(path, None, direction, None),
             Err(e) => Self::new(Slot::Ready(Err(e))),
         }
     }
@@ -1152,7 +1152,8 @@ impl AudioClient {
             },
             prop: PROPVARIANT::default(),
         });
-        // The box does not move, so the pointer stays valid as long as the box lives.
+        // Moving the box does not move its contents,
+        // so the pointer stays valid as long as the box lives.
         let data = ptr::from_mut(&mut params.params).cast();
         params.prop = PROPVARIANT {
             Anonymous: tagPROPVARIANT_0 {
@@ -1170,9 +1171,10 @@ impl AudioClient {
                 }),
             },
         };
-        let path = VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK;
+        // SAFETY: the constant is a valid nul terminated string.
+        let path = HSTRING::from_wide(unsafe { VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK.as_wide() });
         let sharemode = Some(ShareMode::Shared);
-        unsafe { PendingActivation::start(path, Some(params), Direction::Render, sharemode) }
+        PendingActivation::start(path, Some(params), Direction::Render, sharemode)
     }
 
     /// Creates an [AudioClient] on the default device of a direction,
@@ -1254,7 +1256,7 @@ impl AudioClient {
     /// `MediaDevice.GetDefaultAudioCaptureId()`.
     /// The client is activated with
     /// [ActivateAudioInterfaceAsync](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-activateaudiointerfaceasync),
-    /// see [PendingActivation],
+    /// and the returned [PendingActivation] handles the completion,
     /// so the caller needs no completion handler and no bindings for the activation.
     ///
     /// A path has the form `\\?\SWD#MMDEVAPI#{endpoint id}#{interface class}`,
