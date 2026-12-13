@@ -22,7 +22,9 @@ fn main() {
 
     windows_core::init_mta().unwrap();
 
-    let mut audio_client = AudioClient::new_default_device_client(Direction::Render).unwrap();
+    let mut audio_client = AudioClient::new_default_device_client(Direction::Render)
+        .join()
+        .unwrap();
 
     // Always use the same format, and let the engine convert to whatever the current
     // default device wants.

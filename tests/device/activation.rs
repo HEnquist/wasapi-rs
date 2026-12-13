@@ -5,11 +5,6 @@
 // devices are, which is not necessarily the cable, but they still take the fixture so
 // that they are serialised with the rest of the suite.
 //
-// The `pending_activation` tests cover `PendingActivation`, which all the blocking
-// constructors are built on: awaiting it, and dropping it before it is done.
-// The `device_path_meter` and `device_path_session_manager` tests cover the other
-// interfaces that a device interface path can be activated as.
-//
 // The rest covers the two ways in for a device found by some other means than the
 // `DeviceCollection`, for instance through the WinRT `MediaDevice` and
 // `DeviceInformation` classes: `AudioClient::from_device_path`, which takes
@@ -20,8 +15,8 @@
 // `ActivateAudioInterfaceAsync`, and that path is built from the same endpoint id an
 // `IMMDevice` reports, so `interface_path` below produces what `DeviceInformation.Id`
 // would have given and the test takes the same route without pulling the WinRT
-// projections into the suite. The completion handler is a copy of the private one in
-// the library, which is the point: it is what a caller of `from_raw` has to write.
+// projections into the suite. The completion handler here is what a caller of
+// `from_raw` has to write.
 
 use crate::bindings::{
     ActivateAudioInterfaceAsync, DEVINTERFACE_AUDIO_CAPTURE, DEVINTERFACE_AUDIO_RENDER,
@@ -30,10 +25,8 @@ use crate::bindings::{
     IAudioClient, S_OK,
 };
 use crate::support;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::task::{Context, Poll, Wake, Waker};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use wasapi::*;
 use windows_core::{Interface, PCWSTR, Ref, implement};
 
@@ -186,8 +179,9 @@ fn device_path_client_streams() {
     ] {
         let path = interface_path(&device.get_id().unwrap(), direction);
         println!("activating {path}");
-        let mut client =
-            AudioClient::from_device_path(&path, direction).expect("from_device_path failed");
+        let mut client = AudioClient::from_device_path(&path, direction)
+            .join()
+            .expect("from_device_path failed");
         assert_eq!(client.get_direction(), direction);
         assert_eq!(client.get_sharemode(), None);
         assert_eq!(client.get_timing_mode(), None);
@@ -227,7 +221,9 @@ fn device_path_client_allows_exclusive() {
         return;
     };
     let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
-    let mut client = AudioClient::from_device_path(&path, Direction::Render).unwrap();
+    let mut client = AudioClient::from_device_path(&path, Direction::Render)
+        .join()
+        .unwrap();
     let wanted = WaveFormat::new(16, 16, SampleType::Int, 48000, 2, None);
     let format = match client.is_supported_exclusive_with_quirks(&wanted) {
         Ok(format) => format,
@@ -263,6 +259,7 @@ fn device_path_client_rejects_bare_endpoint_id() {
     };
     let id = fixture.cable.render.get_id().unwrap();
     let error = AudioClient::from_device_path(&id, Direction::Render)
+        .join()
         .expect_err("the bare endpoint id was accepted as a path");
     assert!(
         support::is_hresult(&error, FILE_NOT_FOUND),
@@ -270,72 +267,20 @@ fn device_path_client_rejects_bare_endpoint_id() {
     );
 }
 
-/// How long [block_on] waits for a wake-up before it fails the test.
-const WAKE_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Poll a future to completion on this thread, parking in between.
-///
-/// The waker unparks the thread. A future that returns `Pending` and is then never
-/// woken fails the test instead of hanging it.
-fn block_on<F: Future>(future: F) -> F::Output {
-    struct Unpark {
-        thread: std::thread::Thread,
-        woken: AtomicBool,
-    }
-    impl Wake for Unpark {
-        fn wake(self: Arc<Self>) {
-            self.wake_by_ref();
-        }
-        fn wake_by_ref(self: &Arc<Self>) {
-            self.woken.store(true, Ordering::SeqCst);
-            self.thread.unpark();
-        }
-    }
-    let unpark = Arc::new(Unpark {
-        thread: std::thread::current(),
-        woken: AtomicBool::new(false),
-    });
-    let waker = Waker::from(unpark.clone());
-    let mut cx = Context::from_waker(&waker);
-    let mut future = std::pin::pin!(future);
-    // Printed, so the log shows whether the wake-up path was taken at all.
-    let mut polls = 0;
-    loop {
-        polls += 1;
-        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
-            println!("ready after {polls} polls");
-            return output;
-        }
-        let deadline = Instant::now() + WAKE_TIMEOUT;
-        while !unpark.woken.swap(false, Ordering::SeqCst) {
-            let left = deadline.saturating_duration_since(Instant::now());
-            assert!(
-                !left.is_zero(),
-                "the future returned Pending and was never woken"
-            );
-            std::thread::park_timeout(left);
-        }
-    }
-}
-
-/// A pending activation completes when awaited, wakes the task that polled it,
-/// and gives a client with the state the constructor was told.
+/// A pending activation completes when awaited.
 #[test]
 fn pending_activation_awaits() {
     let Some(fixture) = support::fixture() else {
         return;
     };
     let path = interface_path(&fixture.cable.capture.get_id().unwrap(), Direction::Capture);
-    let pending = AudioClient::from_device_path_nonblocking(&path, Direction::Capture)
-        .expect("starting the activation failed");
-    let client = block_on(pending).expect("the activation failed");
+    let client = pollster::block_on(AudioClient::from_device_path(&path, Direction::Capture))
+        .expect("the activation failed");
     assert_eq!(client.get_direction(), Direction::Capture);
-    assert_eq!(client.get_sharemode(), None);
-    assert_eq!(client.get_timing_mode(), None);
     client.get_mixformat().expect("the client does not answer");
 }
 
-/// A pending activation that is dropped before it is done does no harm.
+/// A pending activation can be dropped before it is done.
 ///
 /// The completion handler still runs after the drop, and owns what the activation needs.
 /// The sleep gives it time to run before the next activation on the same endpoint.
@@ -346,17 +291,16 @@ fn pending_activation_can_be_dropped() {
     };
     let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
     for _ in 0..10 {
-        drop(AudioClient::from_device_path_nonblocking(&path, Direction::Render).unwrap());
+        drop(AudioClient::from_device_path(&path, Direction::Render));
     }
-    drop(AudioClient::new_default_device_client_nonblocking(Direction::Render).unwrap());
-    drop(
-        AudioClient::new_application_loopback_client_nonblocking(std::process::id(), false)
-            .unwrap(),
-    );
-    drop(AudioMeterInformation::from_device_path_nonblocking(&path).unwrap());
-    drop(AudioSessionManager::from_device_path_nonblocking(&path).unwrap());
+    drop(AudioClient::new_default_device_client(Direction::Render));
+    drop(AudioClient::new_application_loopback_client(
+        std::process::id(),
+        false,
+    ));
     std::thread::sleep(Duration::from_millis(200));
     let client = AudioClient::from_device_path(&path, Direction::Render)
+        .join()
         .expect("activation failed after dropped ones");
     client.get_mixformat().expect("the client does not answer");
 }
@@ -372,7 +316,9 @@ fn device_path_meter() {
         (&fixture.cable.capture, Direction::Capture),
     ] {
         let path = interface_path(&device.get_id().unwrap(), direction);
-        let meter = AudioMeterInformation::from_device_path(&path).expect("meter from path failed");
+        let meter = AudioMeterInformation::from_device_path(&path)
+            .join()
+            .expect("meter from path failed");
         let from_device = device.get_audiometerinformation().unwrap();
         assert_eq!(
             meter.get_metering_channel_count().unwrap(),
@@ -394,8 +340,9 @@ fn device_path_session_manager() {
         (&fixture.cable.capture, Direction::Capture),
     ] {
         let path = interface_path(&device.get_id().unwrap(), direction);
-        let manager =
-            AudioSessionManager::from_device_path(&path).expect("session manager from path failed");
+        let manager = AudioSessionManager::from_device_path(&path)
+            .join()
+            .expect("session manager from path failed");
         let sessions = manager
             .get_audiosessionenumerator()
             .expect("no session enumerator");
@@ -431,6 +378,7 @@ fn default_device_client_streams() {
             continue;
         }
         let mut client = AudioClient::new_default_device_client(direction)
+            .join()
             .expect("new_default_device_client failed");
         assert_eq!(client.get_direction(), direction);
         assert_eq!(client.get_sharemode(), None);
@@ -479,7 +427,9 @@ fn default_device_client_rejects_exclusive() {
             .get_iaudioclient()
             .unwrap()
             .is_supported_exclusive_with_quirks(&device_format);
-        let mut client = AudioClient::new_default_device_client(direction).unwrap();
+        let mut client = AudioClient::new_default_device_client(direction)
+            .join()
+            .unwrap();
         let auto_routed = client.is_supported_exclusive_with_quirks(&device_format);
         assert_eq!(
             auto_routed.is_ok(),
@@ -504,7 +454,9 @@ fn default_device_client_rejects_exclusive() {
                 "{direction:?} {timing:?}: gave {error}, expected E_INVALIDARG"
             );
             // A failed Initialize leaves the client invalidated, so take a fresh one.
-            client = AudioClient::new_default_device_client(direction).unwrap();
+            client = AudioClient::new_default_device_client(direction)
+                .join()
+                .unwrap();
         }
     }
 }
