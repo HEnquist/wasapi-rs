@@ -305,53 +305,6 @@ fn pending_activation_can_be_dropped() {
     client.get_mixformat().expect("the client does not answer");
 }
 
-/// A meter from a device interface path meters the same channels as one from the device.
-#[test]
-fn device_path_meter() {
-    let Some(fixture) = support::fixture() else {
-        return;
-    };
-    for (device, direction) in [
-        (&fixture.cable.render, Direction::Render),
-        (&fixture.cable.capture, Direction::Capture),
-    ] {
-        let path = interface_path(&device.get_id().unwrap(), direction);
-        let meter = AudioMeterInformation::from_device_path(&path)
-            .join()
-            .expect("meter from path failed");
-        let from_device = device.get_audiometerinformation().unwrap();
-        assert_eq!(
-            meter.get_metering_channel_count().unwrap(),
-            from_device.get_metering_channel_count().unwrap(),
-            "{direction:?}"
-        );
-        meter.get_peak_value().expect("the meter does not answer");
-    }
-}
-
-/// A session manager from a device interface path enumerates sessions.
-#[test]
-fn device_path_session_manager() {
-    let Some(fixture) = support::fixture() else {
-        return;
-    };
-    for (device, direction) in [
-        (&fixture.cable.render, Direction::Render),
-        (&fixture.cable.capture, Direction::Capture),
-    ] {
-        let path = interface_path(&device.get_id().unwrap(), direction);
-        let manager = AudioSessionManager::from_device_path(&path)
-            .join()
-            .expect("session manager from path failed");
-        let sessions = manager
-            .get_audiosessionenumerator()
-            .expect("no session enumerator");
-        sessions
-            .get_count()
-            .expect("the enumerator does not answer");
-    }
-}
-
 /// The default device of a direction, or `None` after a skip note when there is none.
 fn default_device(fixture: &support::Fixture, direction: Direction) -> Option<Device> {
     match fixture.enumerator.get_default_device(direction) {
