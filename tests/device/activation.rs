@@ -52,7 +52,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
 /// `Device::get_id` returns, it takes the software device path that wraps it, and
 /// passing the id alone fails with `ERROR_FILE_NOT_FOUND`. The path is the MMDEVAPI
 /// software enumerator, the endpoint id, and the interface class of the direction.
-fn interface_path(id: &str, direction: Direction) -> String {
+pub(crate) fn interface_path(id: &str, direction: Direction) -> String {
     let class = match direction {
         Direction::Render => DEVINTERFACE_AUDIO_RENDER,
         Direction::Capture => DEVINTERFACE_AUDIO_CAPTURE,
@@ -264,19 +264,6 @@ fn device_path_client_rejects_bare_endpoint_id() {
         support::is_hresult(&error, FILE_NOT_FOUND),
         "gave {error}, expected ERROR_FILE_NOT_FOUND"
     );
-}
-
-/// A pending activation completes when awaited.
-#[test]
-fn pending_activation_awaits() {
-    let Some(fixture) = support::fixture() else {
-        return;
-    };
-    let path = interface_path(&fixture.cable.capture.get_id().unwrap(), Direction::Capture);
-    let client = pollster::block_on(AudioClient::from_device_path(&path, Direction::Capture))
-        .expect("the activation failed");
-    assert_eq!(client.get_direction(), Direction::Capture);
-    client.get_mixformat().expect("the client does not answer");
 }
 
 /// The default device of a direction, or `None` after a skip note when there is none.

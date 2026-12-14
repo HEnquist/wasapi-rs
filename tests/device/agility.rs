@@ -15,15 +15,18 @@
 // - The callback objects of EventRegistration and DeviceEventRegistration. They are
 //   the crate's own, and windows-core makes `#[implement]` objects agile.
 
+use crate::activation::interface_path;
 use crate::bindings::{
-    CLSCTX_ALL, CoCreateInstance, IAgileObject, IAudioCaptureClient, IAudioClient, IAudioClock,
-    IAudioEffectsManager, IAudioMeterInformation, IAudioRenderClient, IAudioSessionControl,
-    IAudioSessionManager, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator, IMarshal,
-    MMDeviceEnumerator, MSHCTX_INPROC, MSHLFLAGS_NORMAL,
+    ActivateAudioInterfaceAsync, CLSCTX_ALL, CoCreateInstance, E_ILLEGAL_METHOD_CALL,
+    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAgileObject, IAudioCaptureClient, IAudioClient,
+    IAudioClock, IAudioEffectsManager, IAudioMeterInformation, IAudioRenderClient,
+    IAudioSessionControl, IAudioSessionManager, IAudioSessionManager2, IMMDevice,
+    IMMDeviceEnumerator, IMarshal, MMDeviceEnumerator, MSHCTX_INPROC, MSHLFLAGS_NORMAL, S_OK,
 };
 use crate::support;
 use wasapi::*;
-use windows_core::{GUID, IUnknown, Interface};
+use windows_core::{GUID, IUnknown, Interface, PCWSTR, Ref, implement};
 
 /// `CLSID_InProcFreeMarshaler`, which the metadata has no value for.
 const FREE_THREADED_MARSHALER: GUID = GUID::from_u128(0x0000033a_0000_0000_c000_000000000046);
@@ -206,4 +209,35 @@ fn device_enumerator_is_agile() {
     let enumerator: IMMDeviceEnumerator =
         unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL as u32) }.unwrap();
     assert!(agility(&enumerator).is_some());
+}
+
+/// A completion handler that does nothing.
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct IgnoreCompletion;
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for IgnoreCompletion_Impl {
+    fn ActivateCompleted(&self, _operation: Ref<IActivateAudioInterfaceAsyncOperation>) -> HRESULT {
+        S_OK
+    }
+}
+
+/// The activation operation, which a [PendingActivation] holds while it waits.
+#[test]
+fn activation_operation_is_agile() {
+    let Some(fx) = support::fixture() else { return };
+    let path = interface_path(&fx.cable.render.get_id().unwrap(), Direction::Render);
+    let path: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let handler: IActivateAudioInterfaceCompletionHandler = IgnoreCompletion.into();
+    let operation = unsafe {
+        ActivateAudioInterfaceAsync(PCWSTR(path.as_ptr()), &IAudioClient::IID, None, &handler)
+    }
+    .unwrap();
+    let agile = agility(&operation).is_some();
+    // Windows may read the path until the activation is done.
+    let (mut result, mut client) = (HRESULT::default(), None);
+    while unsafe { operation.GetActivateResult(&mut result, &mut client) } == E_ILLEGAL_METHOD_CALL
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(agile);
 }

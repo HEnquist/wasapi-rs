@@ -67,7 +67,7 @@ The [windows](https://crates.io/crates/windows) crate exposes all of WinRT,
 so enumerate with the `MediaDevice` and `DeviceInformation` classes,
 and pass the `Id` of the device to
 [`AudioClient::from_device_path`](https://docs.rs/wasapi/latest/wasapi/struct.AudioClient.html#method.from_device_path).
-That starts the activation, and the client comes from `.join()` or `.await` on the result.
+The client comes from `.join()` or `.await` on what that returns.
 The streaming code then works as for a device from the `DeviceCollection`,
 exclusive mode included.
 The `playsine_winrt` example does exactly this,
