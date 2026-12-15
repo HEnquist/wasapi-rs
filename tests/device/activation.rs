@@ -35,7 +35,7 @@ const FILE_NOT_FOUND: HRESULT =
 
 /// Signals the waiting thread when the activation has finished.
 #[implement(IActivateAudioInterfaceCompletionHandler)]
-struct Handler(Arc<(Mutex<bool>, Condvar)>);
+pub(crate) struct Handler(pub(crate) Arc<(Mutex<bool>, Condvar)>);
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
     fn ActivateCompleted(&self, _operation: Ref<IActivateAudioInterfaceAsyncOperation>) -> HRESULT {

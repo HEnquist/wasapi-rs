@@ -354,14 +354,14 @@ fn process_loopback_reports_its_limitations() {
     let Some(_fx) = support::fixture() else {
         return;
     };
-    let mut client =
-        match AudioClient::new_application_loopback_client(std::process::id(), false).join() {
-            Ok(client) => client,
-            Err(e) => {
-                support::skip(&format!("process loopback capture is not available: {e}"));
-                return;
-            }
-        };
+    let result = AudioClient::new_application_loopback_client(std::process::id(), false).join();
+    let mut client = match result {
+        Ok(client) => client,
+        Err(e) => {
+            support::skip(&format!("process loopback capture is not available: {e}"));
+            return;
+        }
+    };
 
     // Every method the documentation lists as non-functional, except get_buffer_size,
     // which it says returns a huge number rather than an error.

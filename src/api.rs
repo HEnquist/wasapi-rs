@@ -413,8 +413,7 @@ pub fn calculate_period_100ns(frames: i64, samplerate: i64) -> i64 {
 // `EventRegistration` and `DeviceEventRegistration` also hold the callback object of the
 // crate. `#[implement]` makes it agile, and requires it to be `Send` and `Sync`.
 //
-// `PendingActivation` holds an `IActivateAudioInterfaceAsyncOperation`, which is agile too,
-// together with the parameters and the waker, which are `Send` and `Sync` on their own.
+// `PendingActivation` holds an `IActivateAudioInterfaceAsyncOperation`, which is agile too.
 //
 // `Device` and `DeviceCollection` are left out, since `IMMDevice` and `IMMDeviceCollection`
 // are not agile, and have no proxy that could marshal them either.
@@ -897,10 +896,7 @@ struct LoopbackParams {
 unsafe impl Send for LoopbackParams {}
 unsafe impl Sync for LoopbackParams {}
 
-/// The waker of the task that last polled a [PendingActivation].
-type SharedWaker = Arc<Mutex<Waker>>;
-
-fn lock(waker: &SharedWaker) -> MutexGuard<'_, Waker> {
+fn lock(waker: &Mutex<Waker>) -> MutexGuard<'_, Waker> {
     waker.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -908,7 +904,7 @@ fn lock(waker: &SharedWaker) -> MutexGuard<'_, Waker> {
 /// and owns the path and the parameters, since Windows does not say how long it reads them.
 #[implement(IActivateAudioInterfaceCompletionHandler)]
 struct Handler {
-    waker: SharedWaker,
+    waker: Arc<Mutex<Waker>>,
     _path: HSTRING,
     _params: Option<Box<LoopbackParams>>,
 }
@@ -948,7 +944,7 @@ enum State {
     /// Started, and waiting for Windows.
     Running {
         operation: IActivateAudioInterfaceAsyncOperation,
-        waker: SharedWaker,
+        waker: Arc<Mutex<Waker>>,
     },
     /// The result has been returned.
     Done,
@@ -979,7 +975,7 @@ fn start_activation(
 /// [ActivateAudioInterfaceAsync](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-activateaudiointerfaceasync).
 ///
 /// Code that does not use async just calls [PendingActivation::join],
-/// which runs the activation on the calling thread and returns the client,
+/// which starts the activation on the calling thread and returns the client,
 /// and can skip the rest of this.
 ///
 /// In async code, `.await` it instead.
@@ -1017,7 +1013,7 @@ impl PendingActivation {
         }
     }
 
-    /// Run the activation on the calling thread, and block until it returns the client.
+    /// Block until the activation is done, and return the client.
     pub fn join(self) -> WasapiRes<AudioClient> {
         pollster::block_on(self)
     }
@@ -1029,29 +1025,22 @@ impl Future for PendingActivation {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let client = match mem::replace(&mut self.state, State::Done) {
             State::Created { path, params } => {
-                match path.and_then(|path| start_activation(path, params, cx.waker())) {
-                    Ok(running) => {
-                        self.state = running;
-                        return Poll::Pending;
-                    }
-                    Err(e) => Err(e),
-                }
+                self.state = start_activation(path?, params, cx.waker())?;
+                return Poll::Pending;
             }
             State::Running { operation, waker } => {
                 // The waker is updated before the result is checked,
                 // so a completion in between still wakes the right task.
                 lock(&waker).clone_from(cx.waker());
-                match activated_client(&operation) {
-                    Some(client) => client,
-                    None => {
-                        self.state = State::Running { operation, waker };
-                        return Poll::Pending;
-                    }
-                }
+                let Some(client) = activated_client(&operation) else {
+                    self.state = State::Running { operation, waker };
+                    return Poll::Pending;
+                };
+                client?
             }
             State::Done => panic!("PendingActivation polled after it returned its result"),
         };
-        Poll::Ready(client.map(|client| AudioClient {
+        Poll::Ready(Ok(AudioClient {
             client,
             direction: self.direction,
             sharemode: self.sharemode,
@@ -1073,14 +1062,10 @@ pub struct AudioClient {
 
 impl AudioClient {
     /// Creates a loopback capture [AudioClient] for a specific process.
-    /// The client comes from the returned [PendingActivation].
     ///
     /// `include_tree` is equivalent to [PROCESS_LOOPBACK_MODE](https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ne-audioclientactivationparams-process_loopback_mode).
     /// If true, the loopback capture client will capture audio from the target process and all its child processes,
     /// if false only audio from the target process is captured.
-    ///
-    /// On versions of Windows prior to Windows 10, the [PendingActivation] must be polled
-    /// on a thread in a COM Single-Threaded Apartment (STA).
     ///
     /// Additionally when calling [AudioClient::initialize_client] on the client returned by this method,
     /// the caller must use [Direction::Capture], and [ShareMode::Shared].
@@ -1166,15 +1151,18 @@ impl AudioClient {
             },
         };
         // SAFETY: the constant is a valid nul terminated string.
-        let path = HSTRING::from_wide(unsafe { VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK.as_wide() });
-        let sharemode = Some(ShareMode::Shared);
-        PendingActivation::new(Ok(path), Some(params), Direction::Render, sharemode)
+        let path = unsafe { VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK.to_hstring() };
+        PendingActivation::new(
+            Ok(path),
+            Some(params),
+            Direction::Render,
+            Some(ShareMode::Shared),
+        )
     }
 
     /// Creates an [AudioClient] on the default device of a direction,
     /// with [automatic stream routing](https://learn.microsoft.com/en-us/windows/win32/coreaudio/automatic-stream-routing).
     /// This needs Windows 10 version 1607 or later.
-    /// The client comes from the returned [PendingActivation].
     ///
     /// A client made this way is not tied to one endpoint.
     /// When the default device changes, Windows moves the stream over to the new one.

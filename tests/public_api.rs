@@ -365,13 +365,6 @@ fn agile_wrappers_are_send_and_sync() {
     send_and_sync::<AudioEffectsManager>();
     send_and_sync::<AcousticEchoCancellationControl>();
     send_and_sync::<Handle>();
-}
-
-/// A pending activation can be awaited on any thread.
-/// It holds no COM object, so this follows from its fields alone.
-#[test]
-fn pending_activation_is_send_and_sync() {
-    fn send_and_sync<T: Send + Sync>() {}
     send_and_sync::<PendingActivation>();
 }
 

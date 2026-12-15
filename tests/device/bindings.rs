@@ -450,7 +450,6 @@ pub type DWORD = u32;
 pub type EDataFlow = i32;
 pub const ERROR_FILE_NOT_FOUND: i32 = 2;
 pub type ERole = i32;
-pub const E_ILLEGAL_METHOD_CALL: windows_core::HRESULT = windows_core::HRESULT(0x8000000E_u32 as _);
 pub const FACILITY_WIN32: i32 = 7;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
