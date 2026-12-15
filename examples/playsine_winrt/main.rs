@@ -83,7 +83,9 @@ fn main() {
     let id = id.to_string();
     info!("Opening {id}");
 
-    let mut audio_client = AudioClient::from_device_path(&id, Direction::Render).unwrap();
+    let mut audio_client = AudioClient::from_device_path(&id, Direction::Render)
+        .join()
+        .unwrap();
 
     let channels = 2;
     let samplerate = 44100;

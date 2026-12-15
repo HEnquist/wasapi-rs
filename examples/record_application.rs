@@ -35,7 +35,8 @@ fn capture_loop(
     let autoconvert = true;
     let include_tree = true;
 
-    let mut audio_client = AudioClient::new_application_loopback_client(process_id, include_tree)?;
+    let mut audio_client =
+        AudioClient::new_application_loopback_client(process_id, include_tree).join()?;
     let mode = StreamMode::EventsShared {
         autoconvert,
         buffer_duration_hns: 0,

@@ -15,8 +15,8 @@
 // `ActivateAudioInterfaceAsync`, and that path is built from the same endpoint id an
 // `IMMDevice` reports, so `interface_path` below produces what `DeviceInformation.Id`
 // would have given and the test takes the same route without pulling the WinRT
-// projections into the suite. The completion handler is a copy of the private one in
-// the library, which is the point: it is what a caller of `from_raw` has to write.
+// projections into the suite. The completion handler here is what a caller of
+// `from_raw` has to write.
 
 use crate::bindings::{
     ActivateAudioInterfaceAsync, DEVINTERFACE_AUDIO_CAPTURE, DEVINTERFACE_AUDIO_RENDER,
@@ -35,7 +35,7 @@ const FILE_NOT_FOUND: HRESULT =
 
 /// Signals the waiting thread when the activation has finished.
 #[implement(IActivateAudioInterfaceCompletionHandler)]
-struct Handler(Arc<(Mutex<bool>, Condvar)>);
+pub(crate) struct Handler(pub(crate) Arc<(Mutex<bool>, Condvar)>);
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
     fn ActivateCompleted(&self, _operation: Ref<IActivateAudioInterfaceAsyncOperation>) -> HRESULT {
@@ -52,7 +52,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
 /// `Device::get_id` returns, it takes the software device path that wraps it, and
 /// passing the id alone fails with `ERROR_FILE_NOT_FOUND`. The path is the MMDEVAPI
 /// software enumerator, the endpoint id, and the interface class of the direction.
-fn interface_path(id: &str, direction: Direction) -> String {
+pub(crate) fn interface_path(id: &str, direction: Direction) -> String {
     let class = match direction {
         Direction::Render => DEVINTERFACE_AUDIO_RENDER,
         Direction::Capture => DEVINTERFACE_AUDIO_CAPTURE,
@@ -178,8 +178,9 @@ fn device_path_client_streams() {
     ] {
         let path = interface_path(&device.get_id().unwrap(), direction);
         println!("activating {path}");
-        let mut client =
-            AudioClient::from_device_path(&path, direction).expect("from_device_path failed");
+        let mut client = AudioClient::from_device_path(&path, direction)
+            .join()
+            .expect("from_device_path failed");
         assert_eq!(client.get_direction(), direction);
         assert_eq!(client.get_sharemode(), None);
         assert_eq!(client.get_timing_mode(), None);
@@ -219,7 +220,9 @@ fn device_path_client_allows_exclusive() {
         return;
     };
     let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
-    let mut client = AudioClient::from_device_path(&path, Direction::Render).unwrap();
+    let mut client = AudioClient::from_device_path(&path, Direction::Render)
+        .join()
+        .unwrap();
     let wanted = WaveFormat::new(16, 16, SampleType::Int, 48000, 2, None);
     let format = match client.is_supported_exclusive_with_quirks(&wanted) {
         Ok(format) => format,
@@ -255,6 +258,7 @@ fn device_path_client_rejects_bare_endpoint_id() {
     };
     let id = fixture.cable.render.get_id().unwrap();
     let error = AudioClient::from_device_path(&id, Direction::Render)
+        .join()
         .expect_err("the bare endpoint id was accepted as a path");
     assert!(
         support::is_hresult(&error, FILE_NOT_FOUND),
@@ -288,6 +292,7 @@ fn default_device_client_streams() {
             continue;
         }
         let mut client = AudioClient::new_default_device_client(direction)
+            .join()
             .expect("new_default_device_client failed");
         assert_eq!(client.get_direction(), direction);
         assert_eq!(client.get_sharemode(), None);
@@ -336,7 +341,9 @@ fn default_device_client_rejects_exclusive() {
             .get_iaudioclient()
             .unwrap()
             .is_supported_exclusive_with_quirks(&device_format);
-        let mut client = AudioClient::new_default_device_client(direction).unwrap();
+        let mut client = AudioClient::new_default_device_client(direction)
+            .join()
+            .unwrap();
         let auto_routed = client.is_supported_exclusive_with_quirks(&device_format);
         assert_eq!(
             auto_routed.is_ok(),
@@ -361,7 +368,9 @@ fn default_device_client_rejects_exclusive() {
                 "{direction:?} {timing:?}: gave {error}, expected E_INVALIDARG"
             );
             // A failed Initialize leaves the client invalidated, so take a fresh one.
-            client = AudioClient::new_default_device_client(direction).unwrap();
+            client = AudioClient::new_default_device_client(direction)
+                .join()
+                .unwrap();
         }
     }
 }
