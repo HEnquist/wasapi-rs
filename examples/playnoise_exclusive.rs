@@ -56,44 +56,22 @@ fn main() {
     let mode = StreamMode::EventsExclusive {
         period_hns: desired_period,
     };
+    // A device that wants another buffer size answers with AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED.
+    // In event driven mode initialize_client retries with an aligned size by itself,
+    // so the buffer can end up larger than asked for.
     let init_result =
         audio_client.initialize_client(&desired_format, Direction::Render, mode, None);
     match init_result {
-        Ok(()) => debug!("IAudioClient::Initialize ok"),
+        Ok(()) => debug!(
+            "IAudioClient::Initialize ok, buffer size {} frames",
+            audio_client.get_buffer_size().unwrap()
+        ),
         Err(e) => {
             if let WasapiError::Windows(werr) = e {
                 // Some of the possible errors. See the documentation for the full list and descriptions.
                 // https://docs.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize
                 match werr.code() {
                     E_INVALIDARG => error!("IAudioClient::Initialize: Invalid argument"),
-                    AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED => {
-                        warn!(
-                            "IAudioClient::Initialize: Unaligned buffer, trying to adjust the period."
-                        );
-                        // Try to recover following the example in the docs.
-                        // https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize#examples
-                        // Just panic on errors to keep it short and simple.
-                        // 1. Call IAudioClient::GetBufferSize and receive the next-highest-aligned buffer size (in frames).
-                        let buffersize = audio_client.get_buffer_size().unwrap();
-                        info!(
-                            "Client next-highest-aligned buffer size: {} frames",
-                            buffersize
-                        );
-                        // 2. Call IAudioClient::Release, skipped since this will happen automatically when we drop the client.
-                        // 3. Calculate the aligned buffer size in 100-nanosecond units.
-                        let aligned_period = calculate_period_100ns(
-                            buffersize as i64,
-                            desired_format.get_samplespersec() as i64,
-                        );
-                        info!("Aligned period in 100ns units: {}", aligned_period);
-                        // 4. Get a new IAudioClient
-                        audio_client = device.get_iaudioclient().unwrap();
-                        // 5. Call Initialize again on the created audio client.
-                        audio_client
-                            .initialize_client(&desired_format, Direction::Render, mode, None)
-                            .unwrap();
-                        debug!("IAudioClient::Initialize ok");
-                    }
                     AUDCLNT_E_DEVICE_IN_USE => {
                         error!("IAudioClient::Initialize: The device is already in use");
                         panic!("IAudioClient::Initialize failed");
