@@ -1,8 +1,9 @@
 use crate::bindings::{
     AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
-    AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED,
-    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-    AUDCLNT_STREAMFLAGS_LOOPBACK, AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDCLNT_STREAMOPTIONS,
+    AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED,
+    AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDCLNT_STREAMOPTIONS,
     AUDCLNT_STREAMOPTIONS_AMBISONICS, AUDCLNT_STREAMOPTIONS_MATCH_FORMAT,
     AUDCLNT_STREAMOPTIONS_NONE, AUDCLNT_STREAMOPTIONS_RAW, AUDIO_EFFECT, AUDIO_EFFECT_STATE_ON,
     AUDIO_EFFECT_TYPE_ACOUSTIC_ECHO_CANCELLATION, AUDIO_STREAM_CATEGORY,
@@ -249,6 +250,8 @@ pub enum StreamMode {
     /// Exclusive mode using event driven timing.
     /// The period and buffer duration must be set to the same value.
     /// Only device period is given here, in units of 100 ns.
+    /// The period that the client gets can differ from this one,
+    /// see the buffer alignment section of [AudioClient::initialize_client].
     EventsExclusive { period_hns: i64 },
 }
 
@@ -757,6 +760,8 @@ impl Device {
             sharemode: None,
             timingmode: None,
             bytes_per_frame: None,
+            // Without an id there is just no retry in initialize_client.
+            origin: self.get_id().ok().map(Origin::Endpoint),
         })
     }
 
@@ -988,6 +993,7 @@ pub struct PendingActivation {
     state: State,
     direction: Direction,
     sharemode: Option<ShareMode>,
+    origin: Option<Origin>,
 }
 
 impl fmt::Debug for PendingActivation {
@@ -1006,10 +1012,16 @@ impl PendingActivation {
         direction: Direction,
         sharemode: Option<ShareMode>,
     ) -> Self {
+        // A process loopback client cannot be activated again from the path alone.
+        let origin = match (&path, &params) {
+            (Ok(path), None) => Some(Origin::Path(path.clone())),
+            _ => None,
+        };
         PendingActivation {
             state: State::Created { path, params },
             direction,
             sharemode,
+            origin,
         }
     }
 
@@ -1046,7 +1058,34 @@ impl Future for PendingActivation {
             sharemode: self.sharemode,
             timingmode: None,
             bytes_per_frame: None,
+            origin: self.origin.take(),
         }))
+    }
+}
+
+/// Where an [AudioClient] was activated from, so that [AudioClient::initialize_client]
+/// can activate a new one on the same endpoint.
+/// The `IMMDevice` itself can't be kept, since it is not agile and [AudioClient] is `Send`.
+#[derive(Debug)]
+enum Origin {
+    /// An endpoint id from `IMMDevice::GetId`.
+    Endpoint(String),
+    /// A device interface path for `ActivateAudioInterfaceAsync`.
+    Path(HSTRING),
+}
+
+impl Origin {
+    fn activate(&self, direction: Direction) -> WasapiRes<IAudioClient> {
+        match self {
+            Origin::Endpoint(id) => {
+                let device = DeviceEnumerator::new()?.get_device(id)?;
+                Ok(unsafe { device.device.Activate::<IAudioClient>(CLSCTX_ALL, None)? })
+            }
+            Origin::Path(path) => {
+                let activation = PendingActivation::new(Ok(path.clone()), None, direction, None);
+                Ok(activation.join()?.client)
+            }
+        }
     }
 }
 
@@ -1058,6 +1097,7 @@ pub struct AudioClient {
     sharemode: Option<ShareMode>,
     timingmode: Option<TimingMode>,
     bytes_per_frame: Option<usize>,
+    origin: Option<Origin>,
 }
 
 impl AudioClient {
@@ -1393,6 +1433,7 @@ impl AudioClient {
             sharemode: None,
             timingmode: None,
             bytes_per_frame: None,
+            origin: None,
         })
     }
 
@@ -1658,6 +1699,24 @@ impl AudioClient {
     /// `Some(GUID::zeroed())` is the same as `None`.
     /// See [Audio Sessions](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audio-sessions).
     ///
+    /// ### Buffer alignment in exclusive event mode
+    /// Some drivers only accept certain buffer sizes in exclusive event mode,
+    /// and `Initialize` then fails with `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`.
+    /// This was seen with a MOTU M4 (driver 4.2.0.430), which only takes 512, 1024, 2048 or 4096 frames.
+    /// The remarks of
+    /// [IAudioClient::Initialize()](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize#remarks)
+    /// describe the recovery, and with [StreamMode::EventsExclusive] this method does it:
+    /// the failed client gives the next aligned buffer size,
+    /// and a new client is activated on the same endpoint and initialized with a period of that size.
+    /// The period can then differ from the requested one,
+    /// and [AudioClient::get_buffer_size] gives the one the client got.
+    ///
+    /// This works for clients from [Device::get_iaudioclient] and [AudioClient::from_device_path].
+    /// The others can't be activated again, and return the error.
+    /// Asking the failed client for the aligned size can fail too,
+    /// the MOTU M4 sometimes gave `AUDCLNT_E_DEVICE_INVALIDATED` after a request for its minimum period.
+    /// That error is then returned.
+    ///
     /// # Example
     /// Marked `no_run` because it needs a running audio service, which a build
     /// machine may not have. The behaviour is covered by the device backed tests.
@@ -1749,8 +1808,8 @@ impl AudioClient {
             } => (period_hns, buffer_duration_hns),
             StreamMode::EventsExclusive { period_hns, .. } => (period_hns, period_hns),
         };
-        unsafe {
-            self.client
+        let initialize = |client: &IAudioClient, buffer_duration: i64, period: i64| unsafe {
+            client
                 .Initialize(
                     mode,
                     streamflags,
@@ -1759,8 +1818,24 @@ impl AudioClient {
                     wavefmt.as_waveformatex_ref(),
                     session_guid.as_ref().map(|guid| guid as *const GUID),
                 )
-                .ok()?;
+                .ok()
+        };
+        let mut result = initialize(&self.client, buffer_duration, period);
+        let not_aligned = matches!(stream_mode, StreamMode::EventsExclusive { .. })
+            && result
+                .as_ref()
+                .is_err_and(|err| err.code() == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED);
+        if let (true, Some(origin)) = (not_aligned, &self.origin) {
+            let frames = self.get_buffer_size()?;
+            let aligned = calculate_period_100ns(frames as i64, wavefmt.get_samplespersec() as i64);
+            debug!("buffer size not aligned, retrying with {frames} frames");
+            // The Microsoft docs release the failed client before activating the new one.
+            // Here it is released after, so that there is always a client to hold
+            // even if the activation fails, but still before the new one is initialized.
+            self.client = origin.activate(self.direction)?;
+            result = initialize(&self.client, aligned, aligned);
         }
+        result?;
         self.direction = direction;
         self.sharemode = Some(sharemode);
         self.timingmode = Some(timing);
