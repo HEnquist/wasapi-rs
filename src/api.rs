@@ -250,8 +250,7 @@ pub enum StreamMode {
     /// Exclusive mode using event driven timing.
     /// The period and buffer duration must be set to the same value.
     /// Only device period is given here, in units of 100 ns.
-    /// The period that the client gets can differ from this one,
-    /// see the buffer alignment section of [AudioClient::initialize_client].
+    /// [AudioClient::initialize_client] can change it to a size the driver accepts.
     EventsExclusive { period_hns: i64 },
 }
 
@@ -760,8 +759,9 @@ impl Device {
             sharemode: None,
             timingmode: None,
             bytes_per_frame: None,
-            // Without an id there is just no retry in initialize_client.
+            // Without an id, initialize_client can't retry.
             origin: self.get_id().ok().map(Origin::Endpoint),
+            properties: None,
         })
     }
 
@@ -1059,13 +1059,13 @@ impl Future for PendingActivation {
             timingmode: None,
             bytes_per_frame: None,
             origin: self.origin.take(),
+            properties: None,
         }))
     }
 }
 
-/// Where an [AudioClient] was activated from, so that [AudioClient::initialize_client]
-/// can activate a new one on the same endpoint.
-/// The `IMMDevice` itself can't be kept, since it is not agile and [AudioClient] is `Send`.
+/// Where an [AudioClient] was activated from, for the retry in [AudioClient::initialize_client].
+/// The `IMMDevice` can't be kept, since it is not agile and [AudioClient] is `Send`.
 #[derive(Debug)]
 enum Origin {
     /// An endpoint id from `IMMDevice::GetId`.
@@ -1089,6 +1089,12 @@ impl Origin {
     }
 }
 
+fn apply_properties(client: &IAudioClient, properties: &AudioClientProperties) -> WasapiRes<()> {
+    let audio_client_2 = client.cast::<IAudioClient2>()?;
+    unsafe { audio_client_2.SetClientProperties(&properties.0).ok()? };
+    Ok(())
+}
+
 /// Struct wrapping an [IAudioClient](https://docs.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudioclient).
 #[derive(Debug)]
 pub struct AudioClient {
@@ -1098,6 +1104,8 @@ pub struct AudioClient {
     timingmode: Option<TimingMode>,
     bytes_per_frame: Option<usize>,
     origin: Option<Origin>,
+    /// Kept so that the retry in [AudioClient::initialize_client] can set them on the new client.
+    properties: Option<AudioClientProperties>,
 }
 
 impl AudioClient {
@@ -1434,6 +1442,7 @@ impl AudioClient {
             timingmode: None,
             bytes_per_frame: None,
             origin: None,
+            properties: None,
         })
     }
 
@@ -1441,7 +1450,8 @@ impl AudioClient {
     /// for reaching the parts of the interface that this crate does not wrap,
     /// and the newer interface versions through `QueryInterface`.
     ///
-    /// The pointer is borrowed, and stays valid only as long as the [AudioClient] does.
+    /// The pointer is borrowed, and stays valid as long as the [AudioClient] does,
+    /// or until [AudioClient::initialize_client] replaces the client, see its buffer alignment section.
     /// To keep the interface for longer, take a reference of its own,
     /// for example with `IAudioClient::from_raw_borrowed(&ptr).cloned()` in the `windows` crate.
     ///
@@ -1700,22 +1710,13 @@ impl AudioClient {
     /// See [Audio Sessions](https://learn.microsoft.com/en-us/windows/win32/coreaudio/audio-sessions).
     ///
     /// ### Buffer alignment in exclusive event mode
-    /// Some drivers only accept certain buffer sizes in exclusive event mode,
-    /// and `Initialize` then fails with `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`.
-    /// This was seen with a MOTU M4 (driver 4.2.0.430), which only takes 512, 1024, 2048 or 4096 frames.
-    /// The remarks of
-    /// [IAudioClient::Initialize()](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize#remarks)
-    /// describe the recovery, and with [StreamMode::EventsExclusive] this method does it:
-    /// the failed client gives the next aligned buffer size,
-    /// and a new client is activated on the same endpoint and initialized with a period of that size.
-    /// The period can then differ from the requested one,
-    /// and [AudioClient::get_buffer_size] gives the one the client got.
-    ///
-    /// This works for clients from [Device::get_iaudioclient] and [AudioClient::from_device_path].
-    /// The others can't be activated again, and return the error.
-    /// Asking the failed client for the aligned size can fail too,
-    /// the MOTU M4 sometimes gave `AUDCLNT_E_DEVICE_INVALIDATED` after a request for its minimum period.
-    /// That error is then returned.
+    /// With [StreamMode::EventsExclusive], an `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED` error is handled
+    /// as described in the [remarks of IAudioClient::Initialize()](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize#remarks),
+    /// by initializing a new client on the same endpoint with the aligned period.
+    /// The period can then differ from the requested one, and [AudioClient::get_buffer_size] gives the one the client got.
+    /// The new client replaces the old one, so a pointer from [AudioClient::as_raw] taken before this call is no longer valid.
+    /// A client from [AudioClient::from_raw] can't be activated again, and returns the error as it is.
+    /// If the retry fails, its error is returned instead.
     ///
     /// # Example
     /// Marked `no_run` because it needs a running audio service, which a build
@@ -1830,9 +1831,11 @@ impl AudioClient {
             let aligned = calculate_period_100ns(frames as i64, wavefmt.get_samplespersec() as i64);
             debug!("buffer size not aligned, retrying with {frames} frames");
             // The Microsoft docs release the failed client before activating the new one.
-            // Here it is released after, so that there is always a client to hold
-            // even if the activation fails, but still before the new one is initialized.
+            // Releasing it after keeps a client in self.client if the activation fails.
             self.client = origin.activate(self.direction)?;
+            if let Some(properties) = &self.properties {
+                apply_properties(&self.client, properties)?;
+            }
             result = initialize(&self.client, aligned, aligned);
         }
         result?;
@@ -1983,9 +1986,9 @@ impl AudioClient {
     }
 
     /// Set properties of the client's audio stream.
-    pub fn set_properties(&self, properties: AudioClientProperties) -> WasapiRes<()> {
-        let audio_client_2 = self.client.cast::<IAudioClient2>()?;
-        unsafe { audio_client_2.SetClientProperties(&properties.0).ok()? };
+    pub fn set_properties(&mut self, properties: AudioClientProperties) -> WasapiRes<()> {
+        apply_properties(&self.client, &properties)?;
+        self.properties = Some(properties);
         Ok(())
     }
 
