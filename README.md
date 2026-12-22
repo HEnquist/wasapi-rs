@@ -81,6 +81,13 @@ The tests look for a [VB-Cable](https://vb-audio.com/Cable/) virtual device,
 and print a note and pass if it is not installed.
 Set `WASAPI_REQUIRE_DEVICE` to turn those skips into failures, which is what CI does.
 
+## Contributing
+
+Bug fixes and small changes can go straight to a pull request.
+For anything larger, open an issue first and wait for a reply from the maintainer before writing the code.
+A larger pull request without that discussion is closed.
+See the [contribution guidelines](https://github.com/HEnquist/wasapi-rs/blob/master/CONTRIBUTING.md).
+
 ## Minimum supported Rust version
 
 The library requires Rust 1.85, and uses edition 2024.
