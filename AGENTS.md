@@ -21,6 +21,24 @@ The application loopback capture path is the model here: several methods are kno
 not to work or to report nonsense, and the crate documents those limits instead of
 pretending they can be normalised away.
 
+## Scope
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+- Keep the diff as small as the change allows, and do only what the issue or PR is about.
+- Reuse existing code instead of adding a parallel version of it.
+  Do not reformat lines the change does not otherwise touch.
+- A larger change needs an issue with a reply from the maintainer before any code is written.
+  If there is none, stop and tell your user, since a larger PR without it is closed.
+- Before finishing, go through the diff and ask for each part:
+  why is it here, does it belong in this change, could it be smaller?
+  Repeat until cutting more would remove something of real value.
+- For doc comments, see [Crate docstrings](#crate-docstrings).
+- Keep issue text and PR descriptions short:
+  what is wrong or what changed, with a minimal repro or the key numbers.
+  Leave out background that does not change the fix, and any project or study backstory.
+  Have your user check any finding before it goes into an issue.
+  Only make claims that can be checked from the issue or PR itself.
+
 ## Dependency updates
 
 Keep the `windows`, `windows-core`, and related Windows projection crates reasonably
