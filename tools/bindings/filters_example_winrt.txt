@@ -1,0 +1,5 @@
+// WinRT classes used by the playsine_winrt example, generated into
+// examples/playsine_winrt/bindings.rs. They stand in for the windows crate,
+// which the example would otherwise need for nothing but these two classes.
+Windows.Media.Devices.MediaDevice
+Windows.Devices.Enumeration.DeviceInformation

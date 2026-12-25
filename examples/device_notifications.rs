@@ -8,7 +8,7 @@ use std::time::Duration;
 use wasapi::*;
 
 fn main() {
-    initialize_mta().unwrap();
+    windows_core::init_mta().unwrap();
 
     let enumerator = DeviceEnumerator::new().unwrap();
 

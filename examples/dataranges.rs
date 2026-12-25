@@ -51,7 +51,7 @@ fn main() {
             .unwrap()
             .build(),
     );
-    initialize_mta().ok().unwrap();
+    windows_core::init_mta().unwrap();
 
     let enumerator = DeviceEnumerator::new().unwrap();
     let collections = [

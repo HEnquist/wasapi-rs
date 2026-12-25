@@ -35,7 +35,7 @@ fn main() {
             .build(),
     );
 
-    initialize_mta().unwrap();
+    windows_core::init_mta().unwrap();
 
     let enumerator = DeviceEnumerator::new().unwrap();
     // Give a device name as an argument, or nothing to use the default device.

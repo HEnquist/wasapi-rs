@@ -20,7 +20,7 @@ fn main() {
             .build(),
     );
 
-    initialize_mta().unwrap();
+    windows_core::init_mta().unwrap();
 
     let mut audio_client = AudioClient::new_default_device_client(Direction::Render).unwrap();
 
