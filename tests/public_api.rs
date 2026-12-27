@@ -365,6 +365,7 @@ fn agile_wrappers_are_send_and_sync() {
     send_and_sync::<AudioEffectsManager>();
     send_and_sync::<AcousticEchoCancellationControl>();
     send_and_sync::<Handle>();
+    send_and_sync::<PendingActivation>();
 }
 
 /// A device interface path with a nul in it is rejected before anything reaches Windows,
@@ -373,6 +374,7 @@ fn agile_wrappers_are_send_and_sync() {
 fn device_interface_path_with_nul_is_rejected() {
     let path = "\\\\?\\SWD#MMDEVAPI#\0{0.0.0.00000000}";
     let error = AudioClient::from_device_path(path, Direction::Render)
+        .join()
         .expect_err("a path with a nul was accepted");
     assert!(
         matches!(&error, WasapiError::Windows(e) if e.code() == E_INVALIDARG),

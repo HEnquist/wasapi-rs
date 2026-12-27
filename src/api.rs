@@ -18,8 +18,8 @@ use crate::bindings::{
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CloseHandle, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree, CoUninitialize, CreateEventA, DEVICE_STATE_ACTIVE, DEVICE_STATE_DISABLED,
     DEVICE_STATE_NOTPRESENT, DEVICE_STATE_UNPLUGGED, DEVINTERFACE_AUDIO_CAPTURE,
-    DEVINTERFACE_AUDIO_RENDER, E_INVALIDARG, E_NOINTERFACE, E_POINTER, EDataFlow,
-    ENDPOINT_HARDWARE_SUPPORT_METER, ENDPOINT_HARDWARE_SUPPORT_MUTE,
+    DEVINTERFACE_AUDIO_RENDER, E_ILLEGAL_METHOD_CALL, E_INVALIDARG, E_NOINTERFACE, E_POINTER,
+    EDataFlow, ENDPOINT_HARDWARE_SUPPORT_METER, ENDPOINT_HARDWARE_SUPPORT_MUTE,
     ENDPOINT_HARDWARE_SUPPORT_VOLUME, ERole, FALSE, HANDLE, IAcousticEchoCancellationControl,
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
     IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
@@ -41,10 +41,10 @@ use std::cmp;
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::iter::FusedIterator;
-use std::mem::{ManuallyDrop, size_of};
-use std::ops::Deref;
+use std::mem::{self, ManuallyDrop, size_of};
 use std::pin::Pin;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Waker};
 use std::{fmt, ptr, slice};
 use windows_core::{
     GUID, HRESULT, HSTRING, IUnknown, Interface, PCSTR, PCWSTR, PWSTR, Ref, implement,
@@ -413,6 +413,8 @@ pub fn calculate_period_100ns(frames: i64, samplerate: i64) -> i64 {
 // `EventRegistration` and `DeviceEventRegistration` also hold the callback object of the
 // crate. `#[implement]` makes it agile, and requires it to be `Send` and `Sync`.
 //
+// `PendingActivation` holds an `IActivateAudioInterfaceAsyncOperation`, which is agile too.
+//
 // `Device` and `DeviceCollection` are left out, since `IMMDevice` and `IMMDeviceCollection`
 // are not agile, and have no proxy that could marshal them either.
 unsafe impl Send for DeviceEnumerator {}
@@ -441,6 +443,8 @@ unsafe impl Send for AudioEffectsManager {}
 unsafe impl Sync for AudioEffectsManager {}
 unsafe impl Send for AcousticEchoCancellationControl {}
 unsafe impl Sync for AcousticEchoCancellationControl {}
+unsafe impl Send for PendingActivation {}
+unsafe impl Sync for PendingActivation {}
 
 /// Struct wrapping an [IMMDeviceEnumerator](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-immdeviceenumerator)
 #[derive(Debug)]
@@ -881,62 +885,169 @@ impl Device {
     }
 }
 
-#[implement(IActivateAudioInterfaceCompletionHandler)]
-struct Handler(Arc<(Mutex<bool>, Condvar)>);
+/// Process loopback activation parameters, and the `PROPVARIANT` that points at them.
+struct LoopbackParams {
+    params: AUDIOCLIENT_ACTIVATION_PARAMS,
+    prop: PROPVARIANT,
+}
 
-impl Handler {
-    pub fn new(object: Arc<(Mutex<bool>, Condvar)>) -> Handler {
-        Handler(object)
-    }
+// SAFETY: the only pointer inside points into the same box,
+// and nothing but Windows reads the fields once the box is built.
+unsafe impl Send for LoopbackParams {}
+unsafe impl Sync for LoopbackParams {}
+
+fn lock(waker: &Mutex<Waker>) -> MutexGuard<'_, Waker> {
+    waker.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The completion handler. It wakes the task that polls,
+/// and owns the path and the parameters, since Windows does not say how long it reads them.
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct Handler {
+    waker: Arc<Mutex<Waker>>,
+    _path: HSTRING,
+    _params: Option<Box<LoopbackParams>>,
 }
 
 impl IActivateAudioInterfaceCompletionHandler_Impl for Handler_Impl {
-    fn ActivateCompleted(
-        &self,
-        _activateoperation: Ref<IActivateAudioInterfaceAsyncOperation>,
-    ) -> HRESULT {
-        let (lock, cvar) = &*self.0;
-        let mut completed = lock.lock().unwrap();
-        *completed = true;
-        drop(completed);
-        cvar.notify_one();
+    fn ActivateCompleted(&self, _operation: Ref<IActivateAudioInterfaceAsyncOperation>) -> HRESULT {
+        let waker = lock(&self.waker).clone();
+        waker.wake();
         S_OK
     }
 }
 
-/// Activate an `IAudioClient` with `ActivateAudioInterfaceAsync`, and block until done.
-///
-/// # Safety
-///
-/// `params` must be `None`, or point to a valid `PROPVARIANT`
-/// that, together with whatever it points to, stays alive until this returns.
-unsafe fn activate_iaudioclient(
-    path: PCWSTR,
-    params: Option<*const PROPVARIANT>,
-) -> WasapiRes<IAudioClient> {
-    let setup = Arc::new((Mutex::new(false), Condvar::new()));
-    let callback: IActivateAudioInterfaceCompletionHandler = Handler::new(setup.clone()).into();
-
-    let operation =
-        unsafe { ActivateAudioInterfaceAsync(path, &IAudioClient::IID, params, &callback)? };
-
-    let (lock, cvar) = &*setup;
-    let mut completed = lock.lock().unwrap();
-    while !*completed {
-        completed = cvar.wait(completed).unwrap();
+/// The client from a finished activation, or `None` while it is still running.
+fn activated_client(
+    operation: &IActivateAudioInterfaceAsyncOperation,
+) -> Option<WasapiRes<IAudioClient>> {
+    let mut client: Option<IUnknown> = None;
+    let mut result = HRESULT::default();
+    let call = unsafe { operation.GetActivateResult(&mut result, &mut client) };
+    if call == E_ILLEGAL_METHOD_CALL {
+        return None;
     }
-    drop(completed);
+    let client = call
+        .ok()
+        .and(result.ok())
+        .and_then(|()| client.ok_or(E_POINTER.into()))
+        .and_then(|client| client.cast());
+    Some(client.map_err(WasapiError::from))
+}
 
-    let mut audio_client: Option<IUnknown> = Default::default();
-    let mut result: HRESULT = Default::default();
-    unsafe {
-        operation
-            .GetActivateResult(&mut result, &mut audio_client)
-            .ok()?
-    };
-    result.ok()?;
-    // Always safe to unwrap once the result above is checked.
-    Ok(audio_client.unwrap().cast()?)
+enum State {
+    /// Not polled yet.
+    Created {
+        path: WasapiRes<HSTRING>,
+        params: Option<Box<LoopbackParams>>,
+    },
+    /// Started, and waiting for Windows.
+    Running {
+        operation: IActivateAudioInterfaceAsyncOperation,
+        waker: Arc<Mutex<Waker>>,
+    },
+    /// The result has been returned.
+    Done,
+}
+
+/// Start the activation, with the handler waking `waker`.
+fn start_activation(
+    path: HSTRING,
+    params: Option<Box<LoopbackParams>>,
+    waker: &Waker,
+) -> WasapiRes<State> {
+    let path_ptr = PCWSTR(path.as_ptr());
+    let prop = params.as_ref().map(|p| ptr::from_ref(&p.prop));
+    let waker = Arc::new(Mutex::new(waker.clone()));
+    let handler: IActivateAudioInterfaceCompletionHandler = Handler {
+        waker: waker.clone(),
+        _path: path,
+        _params: params,
+    }
+    .into();
+    // Windows holds a reference to the handler until the activation completes.
+    let operation =
+        unsafe { ActivateAudioInterfaceAsync(path_ptr, &IAudioClient::IID, prop, &handler) }?;
+    Ok(State::Running { operation, waker })
+}
+
+/// An [AudioClient] activation through
+/// [ActivateAudioInterfaceAsync](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-activateaudiointerfaceasync).
+///
+/// Code that does not use async just calls [PendingActivation::join],
+/// which starts the activation on the calling thread and returns the client,
+/// and can skip the rest of this.
+///
+/// In async code, `.await` it instead.
+/// The activation starts at the first poll, and every poll calls into Windows,
+/// so the thread that polls needs COM initialised.
+/// Dropping a [PendingActivation] after the first poll does not cancel the activation,
+/// the client is just discarded.
+#[must_use = "the activation does not start until it is awaited or joined"]
+pub struct PendingActivation {
+    state: State,
+    direction: Direction,
+    sharemode: Option<ShareMode>,
+}
+
+impl fmt::Debug for PendingActivation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingActivation")
+            .field("direction", &self.direction)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PendingActivation {
+    /// An activation of an [AudioClient]. `params` are for process loopback only.
+    fn new(
+        path: WasapiRes<HSTRING>,
+        params: Option<Box<LoopbackParams>>,
+        direction: Direction,
+        sharemode: Option<ShareMode>,
+    ) -> Self {
+        PendingActivation {
+            state: State::Created { path, params },
+            direction,
+            sharemode,
+        }
+    }
+
+    /// Block until the activation is done, and return the client.
+    pub fn join(self) -> WasapiRes<AudioClient> {
+        pollster::block_on(self)
+    }
+}
+
+impl Future for PendingActivation {
+    type Output = WasapiRes<AudioClient>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let client = match mem::replace(&mut self.state, State::Done) {
+            State::Created { path, params } => {
+                self.state = start_activation(path?, params, cx.waker())?;
+                return Poll::Pending;
+            }
+            State::Running { operation, waker } => {
+                // The waker is updated before the result is checked,
+                // so a completion in between still wakes the right task.
+                lock(&waker).clone_from(cx.waker());
+                let Some(client) = activated_client(&operation) else {
+                    self.state = State::Running { operation, waker };
+                    return Poll::Pending;
+                };
+                client?
+            }
+            State::Done => panic!("PendingActivation polled after it returned its result"),
+        };
+        Poll::Ready(Ok(AudioClient {
+            client,
+            direction: self.direction,
+            sharemode: self.sharemode,
+            timingmode: None,
+            bytes_per_frame: None,
+        }))
+    }
 }
 
 /// Struct wrapping an [IAudioClient](https://docs.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-iaudioclient).
@@ -955,9 +1066,6 @@ impl AudioClient {
     /// `include_tree` is equivalent to [PROCESS_LOOPBACK_MODE](https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ne-audioclientactivationparams-process_loopback_mode).
     /// If true, the loopback capture client will capture audio from the target process and all its child processes,
     /// if false only audio from the target process is captured.
-    ///
-    /// On versions of Windows prior to Windows 10, the thread calling this function
-    /// must called in a COM Single-Threaded Apartment (STA).
     ///
     /// Additionally when calling [AudioClient::initialize_client] on the client returned by this method,
     /// the caller must use [Direction::Capture], and [ShareMode::Shared].
@@ -994,7 +1102,7 @@ impl AudioClient {
     /// let process_id = std::process::id();
     ///
     /// windows_core::init_mta().unwrap();
-    /// let mut audio_client = AudioClient::new_application_loopback_client(process_id, include_tree).unwrap();
+    /// let mut audio_client = AudioClient::new_application_loopback_client(process_id, include_tree).join().unwrap();
     /// let mode = StreamMode::EventsShared { autoconvert, buffer_duration_hns };
     /// audio_client.initialize_client(
     ///     &desired_format,
@@ -1003,10 +1111,12 @@ impl AudioClient {
     ///     None,
     /// ).unwrap();
     /// ```
-    pub fn new_application_loopback_client(process_id: u32, include_tree: bool) -> WasapiRes<Self> {
-        unsafe {
-            // Create audio client
-            let mut audio_client_activation_params = AUDIOCLIENT_ACTIVATION_PARAMS {
+    pub fn new_application_loopback_client(
+        process_id: u32,
+        include_tree: bool,
+    ) -> PendingActivation {
+        let mut params = Box::new(LoopbackParams {
+            params: AUDIOCLIENT_ACTIVATION_PARAMS {
                 ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
                 Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
                     ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
@@ -1018,41 +1128,36 @@ impl AudioClient {
                         },
                     },
                 },
-            };
-            let pinned_params = Pin::new(&mut audio_client_activation_params);
-
-            let raw_prop = PROPVARIANT {
-                Anonymous: tagPROPVARIANT_0 {
-                    Anonymous: ManuallyDrop::new(tagPROPVARIANT_0_0 {
-                        vt: VT_BLOB,
-                        wReserved1: 0,
-                        wReserved2: 0,
-                        wReserved3: 0,
-                        Anonymous: tagPROPVARIANT_0_0_0 {
-                            blob: BLOB {
-                                cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
-                                pBlobData: std::ptr::from_mut(pinned_params.get_mut()).cast(),
-                            },
+            },
+            prop: PROPVARIANT::default(),
+        });
+        // Moving the box does not move its contents,
+        // so the pointer stays valid as long as the box lives.
+        let data = ptr::from_mut(&mut params.params).cast();
+        params.prop = PROPVARIANT {
+            Anonymous: tagPROPVARIANT_0 {
+                Anonymous: ManuallyDrop::new(tagPROPVARIANT_0_0 {
+                    vt: VT_BLOB,
+                    wReserved1: 0,
+                    wReserved2: 0,
+                    wReserved3: 0,
+                    Anonymous: tagPROPVARIANT_0_0_0 {
+                        blob: BLOB {
+                            cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
+                            pBlobData: data,
                         },
-                    }),
-                },
-            };
-
-            let activation_prop = ManuallyDrop::new(raw_prop);
-            let pinned_prop = Pin::new(activation_prop.deref());
-            let activation_params = Some(std::ptr::from_ref(pinned_prop.get_ref()));
-
-            let audio_client =
-                activate_iaudioclient(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, activation_params)?;
-
-            Ok(AudioClient {
-                client: audio_client,
-                direction: Direction::Render,
-                sharemode: Some(ShareMode::Shared),
-                timingmode: None,
-                bytes_per_frame: None,
-            })
-        }
+                    },
+                }),
+            },
+        };
+        // SAFETY: the constant is a valid nul terminated string.
+        let path = unsafe { VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK.to_hstring() };
+        PendingActivation::new(
+            Ok(path),
+            Some(params),
+            Direction::Render,
+            Some(ShareMode::Shared),
+        )
     }
 
     /// Creates an [AudioClient] on the default device of a direction,
@@ -1068,7 +1173,7 @@ impl AudioClient {
     /// The client is activated with
     /// [ActivateAudioInterfaceAsync](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-activateaudiointerfaceasync),
     /// using the `DEVINTERFACE_AUDIO_RENDER` or `DEVINTERFACE_AUDIO_CAPTURE` interface class as the device path.
-    /// The calling thread must have COM initialised,
+    /// The thread that polls the [PendingActivation] must have COM initialised,
     /// see [windows_core::init_mta] and [windows_core::init_sta].
     ///
     /// The `direction` selects the default render or capture device,
@@ -1102,7 +1207,7 @@ impl AudioClient {
     /// use wasapi::{AudioClient, Direction, StreamMode};
     ///
     /// windows_core::init_mta().unwrap();
-    /// let mut audio_client = AudioClient::new_default_device_client(Direction::Render).unwrap();
+    /// let mut audio_client = AudioClient::new_default_device_client(Direction::Render).join().unwrap();
     /// let format = audio_client.get_mixformat().unwrap();
     /// let (default_period, _min_period) = audio_client.get_device_period().unwrap();
     /// let mode = StreamMode::EventsShared {
@@ -1111,22 +1216,17 @@ impl AudioClient {
     /// };
     /// audio_client.initialize_client(&format, Direction::Render, mode, None).unwrap();
     /// ```
-    pub fn new_default_device_client(direction: Direction) -> WasapiRes<Self> {
+    pub fn new_default_device_client(direction: Direction) -> PendingActivation {
         let class = match direction {
             Direction::Render => DEVINTERFACE_AUDIO_RENDER,
             Direction::Capture => DEVINTERFACE_AUDIO_CAPTURE,
         };
         // PWSTR is a transparent wrapper around the `*mut u16` that StringFromIID writes.
-        let iid = out(|p: *mut PWSTR| unsafe { StringFromIID(&class, p.cast()) })?;
-        let path = HSTRING::from(take_pwstr(iid)?);
-        let client = unsafe { activate_iaudioclient(PCWSTR(path.as_ptr()), None)? };
-        Ok(AudioClient {
-            client,
-            direction,
-            sharemode: None,
-            timingmode: None,
-            bytes_per_frame: None,
-        })
+        let path = out(|p: *mut PWSTR| unsafe { StringFromIID(&class, p.cast()) })
+            .map_err(WasapiError::from)
+            .and_then(take_pwstr)
+            .map(HSTRING::from);
+        PendingActivation::new(path, None, direction, None)
     }
 
     /// Creates an [AudioClient] on the device with the given device interface path.
@@ -1139,7 +1239,7 @@ impl AudioClient {
     /// `MediaDevice.GetDefaultAudioCaptureId()`.
     /// The client is activated with
     /// [ActivateAudioInterfaceAsync](https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nf-mmdeviceapi-activateaudiointerfaceasync),
-    /// which this method calls and waits for,
+    /// and the returned [PendingActivation] handles the completion,
     /// so the caller needs no completion handler and no bindings for the activation.
     ///
     /// A path has the form `\\?\SWD#MMDEVAPI#{endpoint id}#{interface class}`,
@@ -1160,7 +1260,7 @@ impl AudioClient {
     /// A loopback capture of a render device is set up by passing [Direction::Render] here,
     /// and then [Direction::Capture] to [AudioClient::initialize_client].
     ///
-    /// The calling thread must have COM initialised,
+    /// The thread that polls the [PendingActivation] must have COM initialised,
     /// see [windows_core::init_mta] and [windows_core::init_sta].
     /// A thread that has not initialised COM is in the
     /// [implicit MTA](https://learn.microsoft.com/en-us/windows/win32/com/multithreaded-apartments)
@@ -1187,7 +1287,7 @@ impl AudioClient {
     /// windows_core::init_mta().unwrap();
     /// // From DeviceInformation.Id, for example.
     /// let path = r"\\?\SWD#MMDEVAPI#{0.0.0.00000000}.{f34f553a-b91d-4484-9455-960340b7cdcd}#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
-    /// let mut audio_client = AudioClient::from_device_path(path, Direction::Render).unwrap();
+    /// let mut audio_client = AudioClient::from_device_path(path, Direction::Render).join().unwrap();
     /// let format = audio_client.get_mixformat().unwrap();
     /// let (default_period, _min_period) = audio_client.get_device_period().unwrap();
     /// let mode = StreamMode::EventsShared {
@@ -1196,19 +1296,16 @@ impl AudioClient {
     /// };
     /// audio_client.initialize_client(&format, Direction::Render, mode, None).unwrap();
     /// ```
-    pub fn from_device_path(device_interface_path: &str, direction: Direction) -> WasapiRes<Self> {
-        if device_interface_path.contains('\0') {
-            return Err(windows_core::Error::from(E_INVALIDARG).into());
-        }
-        let path = HSTRING::from(device_interface_path);
-        let client = unsafe { activate_iaudioclient(PCWSTR(path.as_ptr()), None)? };
-        Ok(AudioClient {
-            client,
-            direction,
-            sharemode: None,
-            timingmode: None,
-            bytes_per_frame: None,
-        })
+    pub fn from_device_path(
+        device_interface_path: &str,
+        direction: Direction,
+    ) -> PendingActivation {
+        let path = if device_interface_path.contains('\0') {
+            Err(windows_core::Error::from(E_INVALIDARG).into())
+        } else {
+            Ok(HSTRING::from(device_interface_path))
+        };
+        PendingActivation::new(path, None, direction, None)
     }
 
     /// Build an [AudioClient] from a raw COM interface pointer to an audio client

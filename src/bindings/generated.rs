@@ -693,6 +693,7 @@ pub const ENDPOINT_HARDWARE_SUPPORT_VOLUME: i32 = 1;
 pub const ERROR_INSUFFICIENT_BUFFER: i32 = 122;
 pub const ERROR_MORE_DATA: i32 = 234;
 pub type ERole = i32;
+pub const E_ILLEGAL_METHOD_CALL: windows_core::HRESULT = windows_core::HRESULT(0x8000000E_u32 as _);
 pub const E_INVALIDARG: windows_core::HRESULT = windows_core::HRESULT(0x80070057_u32 as _);
 pub const E_NOINTERFACE: windows_core::HRESULT = windows_core::HRESULT(0x80004002_u32 as _);
 pub const E_POINTER: windows_core::HRESULT = windows_core::HRESULT(0x80004003_u32 as _);
