@@ -12,7 +12,6 @@
 // which is enough to prove the stream ran at the format's rate.
 
 use simplelog::{Config, LevelFilter, SimpleLogger};
-use std::cell::Cell;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use wasapi::*;
@@ -45,10 +44,6 @@ const MAX_ITERATIONS: u32 = 10_000;
 const MAX_READ_FRAMES: u32 = 192_000;
 
 static DEVICE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
-thread_local! {
-    static COM_READY: Cell<bool> = const { Cell::new(false) };
-}
 
 /// The endpoints of the cable.
 pub struct Cable {
@@ -83,7 +78,7 @@ pub fn fixture() -> Option<Fixture> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     init_log();
-    init_com();
+    windows_core::init_mta().expect("failed to initialize COM as MTA");
     let enumerator = DeviceEnumerator::new().expect("failed to create a DeviceEnumerator");
     match find_cable(&enumerator) {
         Some(cable) => Some(Fixture {
@@ -96,24 +91,6 @@ pub fn fixture() -> Option<Fixture> {
             None
         }
     }
-}
-
-/// Initialise COM as MTA for the calling thread, at most once.
-///
-/// Never calls [deinitialize]. Under `--test-threads=1` every test shares one
-/// thread, so an unbalanced `CoUninitialize` would tear COM down under the next
-/// test, and uninitialising while interface pointers are still alive is undefined
-/// behaviour. Nothing in the suite calls `deinitialize`, so the process keeps COM
-/// initialised until it exits, which is what the runtime does anyway.
-pub fn init_com() {
-    COM_READY.with(|ready| {
-        if !ready.get() {
-            initialize_mta()
-                .ok()
-                .expect("failed to initialize COM as MTA");
-            ready.set(true);
-        }
-    });
 }
 
 /// Turn on the library's own logging at the level in `WASAPI_TEST_LOG`, once.
@@ -200,7 +177,7 @@ fn find_cable(enumerator: &DeviceEnumerator) -> Option<Cable> {
 ///
 /// Lets a test name the `AUDCLNT_E_*` constant it expects instead of matching on a
 /// message. False for the crate's own error variants, which carry no result code.
-pub fn is_hresult(error: &WasapiError, expected: windows::core::HRESULT) -> bool {
+pub fn is_hresult(error: &WasapiError, expected: HRESULT) -> bool {
     matches!(error, WasapiError::Windows(e) if e.code() == expected)
 }
 
@@ -262,10 +239,12 @@ pub struct Opened {
 /// accepted.
 ///
 /// The exclusive period uses 128 byte alignment, as the exclusive mode examples do,
-/// since some devices insist on it. The realign dance those examples perform on
-/// `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED` is deliberately not repeated: no device in CI
-/// exercises it, so it would be test code that is never itself tested. A device that
-/// wants it fails here with that error, which says so clearly enough.
+/// since some devices insist on it. On `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`, event
+/// driven mode retries inside `initialize_client`, but the realign dance that
+/// `playnoise_exclusive_poll` performs for polling is deliberately not repeated:
+/// VB-Cable accepts every size from its minimum up, so it would be test code that is
+/// never itself tested. A device that wants it fails here with that error, which says
+/// so clearly enough.
 ///
 /// Note that an event driven client still needs `set_get_eventhandle` before
 /// `start_stream`. [render_for] and [capture_for] do that themselves, but a test that

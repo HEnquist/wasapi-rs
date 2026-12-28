@@ -21,7 +21,6 @@ const LOW_SESSION: GUID = GUID::from_u128(0x5d0c_2b1e_8a43_4f6e_9c27_1e4a_b3f0_7
 const HIGH_SESSION: GUID = GUID::from_u128(0x5d0c_2b1e_8a43_4f6e_9c27_1e4a_b3f0_7d62);
 
 fn play_sine(freq: f64, session: GUID, name: &str) -> Result<(), WasapiError> {
-    initialize_mta().ok()?;
     let device = DeviceEnumerator::new()?.get_default_device(Direction::Render)?;
     let mut audio_client = device.get_iaudioclient()?;
     let channels = 2;
@@ -66,6 +65,9 @@ fn play_sine(freq: f64, session: GUID, name: &str) -> Result<(), WasapiError> {
 
 fn main() {
     let _ = SimpleLogger::init(LevelFilter::Debug, Config::default());
+
+    // This covers the playback threads too.
+    windows_core::init_mta().unwrap();
 
     let low = thread::spawn(|| play_sine(440.0, LOW_SESSION, "wasapi-rs low tone"));
     let high = thread::spawn(|| play_sine(880.0, HIGH_SESSION, "wasapi-rs high tone"));
