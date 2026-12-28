@@ -239,10 +239,12 @@ pub struct Opened {
 /// accepted.
 ///
 /// The exclusive period uses 128 byte alignment, as the exclusive mode examples do,
-/// since some devices insist on it. The realign dance those examples perform on
-/// `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED` is deliberately not repeated: no device in CI
-/// exercises it, so it would be test code that is never itself tested. A device that
-/// wants it fails here with that error, which says so clearly enough.
+/// since some devices insist on it. On `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED`, event
+/// driven mode retries inside `initialize_client`, but the realign dance that
+/// `playnoise_exclusive_poll` performs for polling is deliberately not repeated:
+/// VB-Cable accepts every size from its minimum up, so it would be test code that is
+/// never itself tested. A device that wants it fails here with that error, which says
+/// so clearly enough.
 ///
 /// Note that an event driven client still needs `set_get_eventhandle` before
 /// `start_stream`. [render_for] and [capture_for] do that themselves, but a test that
