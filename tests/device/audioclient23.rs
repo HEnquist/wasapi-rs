@@ -12,9 +12,8 @@
 // - The out parameters, which are easy to pass in the wrong order and which the
 //   compiler cannot tell apart: four `u32` in a row for the engine period, two `i64`
 //   for the buffer limits.
-// - `WaveFormat::parse`, which `get_current_shared_mode_engine_period` is the only
-//   caller of in the whole crate. It reads a `WAVEFORMATEX` through a raw pointer that
-//   WASAPI allocated, checks `cbSize` and frees it again.
+// - The format from `get_current_shared_mode_engine_period`, which is read through a raw
+//   pointer that WASAPI allocated, and then freed.
 // - The `sharemode`, `timingmode` and `bytes_per_frame` fields, which
 //   `initialize_shared_audio_stream` sets by hand instead of going through
 //   `initialize_client`. `get_available_space_in_frames` branches on the first two and
@@ -42,7 +41,7 @@ fn render_client(fx: &support::Fixture) -> (AudioClient, WaveFormat) {
 
 /// `is_offload_capable` answers for every category.
 ///
-/// The categories go through a fourteen arm `From<StreamCategory>` match in the crate,
+/// The categories go through a fourteen arm `StreamCategory::to_raw` match in the crate,
 /// and nothing else exercises it. A category that mapped to something WASAPI does not
 /// accept comes back as an error. What the endpoint answers is the endpoint's business,
 /// so the answer is printed and not asserted.
@@ -107,8 +106,7 @@ fn client2_buffer_size_limits_is_callable() {
 
 /// The IAudioClient3 period queries work, and the format that comes back parses.
 ///
-/// This is the test that covers `WaveFormat::parse`, which nothing else in the crate
-/// calls. WASAPI hands back a `WAVEFORMATEX` it allocated itself, so a rate, channel
+/// WASAPI hands back a `WAVEFORMATEX` it allocated itself, so a rate, channel
 /// count and sample size that are all there on the other side mean the pointer was read
 /// as a format rather than as something else, and that the extensible case was handled.
 /// Which values they are is the engine's choice and is only printed.

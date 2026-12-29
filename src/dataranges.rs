@@ -23,7 +23,7 @@ use crate::bindings::{
     out_interface,
 };
 
-use crate::{Direction, SampleType, WasapiRes, WaveFormat};
+use crate::{Direction, SampleType, WasapiRes, WaveFormat, take_pwstr};
 
 /// A KSDATAFORMAT is 64 bytes, the audio fields of a KSDATARANGE_AUDIO follow after it.
 const AUDIO_RANGE_SIZE: usize = size_of::<KSDATAFORMAT_0>() + 5 * size_of::<u32>();
@@ -209,7 +209,7 @@ pub(crate) fn read_data_ranges(
 fn filter_id(part: &IPart) -> Option<String> {
     let topology = out_interface(|p| unsafe { part.GetTopologyObject(p) }).ok()?;
     let id = out(|p| unsafe { topology.GetDeviceId(p) }).ok()?;
-    unsafe { id.to_string() }.ok()
+    take_pwstr(id).ok()
 }
 
 /// Collect the connectors that can be reached from a part,
@@ -222,7 +222,7 @@ fn reachable_connectors(start: &IPart, upstream: bool) -> Vec<IConnector> {
         let Ok(global_id) = out(|p| unsafe { part.GetGlobalId(p) }) else {
             continue;
         };
-        if !seen.insert(unsafe { global_id.to_string() }.unwrap_or_default()) {
+        if !seen.insert(take_pwstr(global_id).unwrap_or_default()) {
             continue;
         }
         let next = if upstream {

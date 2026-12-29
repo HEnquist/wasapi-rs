@@ -53,7 +53,7 @@ fn capture_loop(tx_capt: std::sync::mpsc::SyncSender<Vec<u8>>, chunksize: usize)
         let output_device = enumerator.get_default_device(Direction::Render)?;
         let render_endpoint_id = output_device.get_id()?;
         // Pass the endpoint id of the audio render endpoint that should be used as the reference stream for AEC.
-        aec_ctrl.set_echo_cancellation_render_endpoint(Some(render_endpoint_id))?;
+        aec_ctrl.set_echo_cancellation_render_endpoint(Some(&render_endpoint_id))?;
         debug!(
             "AEC enabled with render endpoint: {}",
             output_device.get_interface_friendlyname()?
@@ -69,7 +69,7 @@ fn capture_loop(tx_capt: std::sync::mpsc::SyncSender<Vec<u8>>, chunksize: usize)
 
     let buffer_frame_count = audio_client.get_buffer_size()?;
 
-    let render_client = audio_client.get_audiocaptureclient()?;
+    let capture_client = audio_client.get_audiocaptureclient()?;
     let mut sample_queue: VecDeque<u8> = VecDeque::with_capacity(
         100 * blockalign as usize * (1024 + 2 * buffer_frame_count as usize),
     );
@@ -83,18 +83,11 @@ fn capture_loop(tx_capt: std::sync::mpsc::SyncSender<Vec<u8>>, chunksize: usize)
         while sample_queue.len() > (blockalign as usize * chunksize) {
             debug!("pushing samples");
             let mut chunk = vec![0u8; blockalign as usize * chunksize];
-            // One byte at a time, to keep the example simple. This costs a call and an
-            // index update per byte, which starts to matter at a high sample rate and
-            // channel count. A deque holds its contents as one or two contiguous runs,
-            // so an application that needs the throughput should get them from
-            // `as_slices`, copy each one with `copy_from_slice` and then drain the front.
-            for element in chunk.iter_mut() {
-                *element = sample_queue.pop_front().unwrap();
-            }
+            sample_queue.read_exact(&mut chunk)?;
             tx_capt.send(chunk)?;
         }
         trace!("capturing");
-        render_client.read_from_device_to_deque(&mut sample_queue)?;
+        capture_client.read_from_device_to_deque(&mut sample_queue)?;
         if h_event.wait_for_event(3000).is_err() {
             error!("timeout error, stopping capture");
             audio_client.stop_stream()?;

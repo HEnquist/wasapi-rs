@@ -4,8 +4,7 @@ use std::string::FromUtf16Error;
 use windows_core::{GUID, HRESULT, PCWSTR, implement};
 
 use crate::bindings::{
-    AudioSessionDisconnectReason, AudioSessionState, AudioSessionStateActive,
-    AudioSessionStateExpired, AudioSessionStateInactive, DisconnectReasonDeviceRemoval,
+    AudioSessionDisconnectReason, AudioSessionState, DisconnectReasonDeviceRemoval,
     DisconnectReasonExclusiveModeOverride, DisconnectReasonFormatChanged,
     DisconnectReasonServerShutdown, DisconnectReasonSessionDisconnected,
     DisconnectReasonSessionLogoff, EDataFlow, ERole, IAudioSessionEvents, IAudioSessionEvents_Impl,
@@ -51,6 +50,7 @@ fn read_device_id(pcwstr: &PCWSTR, notification: &str) -> Option<String> {
 }
 
 /// A structure holding the callbacks for notifications
+#[derive(Default)]
 pub struct EventCallbacks {
     simple_volume: OptionBox<dyn Fn(f32, bool, GUID) + Send + Sync>,
     channel_volume: OptionBox<dyn Fn(usize, f32, GUID) + Send + Sync>,
@@ -59,12 +59,6 @@ pub struct EventCallbacks {
     iconpath: OptionBox<dyn Fn(String, GUID) + Send + Sync>,
     displayname: OptionBox<dyn Fn(String, GUID) + Send + Sync>,
     groupingparam: OptionBox<dyn Fn(GUID, GUID) + Send + Sync>,
-}
-
-impl Default for EventCallbacks {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// The callbacks can't be printed, so this shows which ones are set.
@@ -85,15 +79,7 @@ impl fmt::Debug for EventCallbacks {
 impl EventCallbacks {
     /// Create a new EventCallbacks with no callbacks set
     pub fn new() -> Self {
-        Self {
-            simple_volume: None,
-            channel_volume: None,
-            state: None,
-            disconnected: None,
-            iconpath: None,
-            displayname: None,
-            groupingparam: None,
-        }
+        Self::default()
     }
 
     /// Set a callback for OnSimpleVolumeChanged notifications
@@ -211,7 +197,7 @@ pub(crate) struct AudioSessionEvents {
 }
 
 impl AudioSessionEvents {
-    /// Create a new [AudioSessionEvents] instance, returned as a [IAudioSessionEvent].
+    /// Create a new [AudioSessionEvents] instance.
     pub fn new(callbacks: EventCallbacks) -> Self {
         Self { callbacks }
     }
@@ -219,23 +205,16 @@ impl AudioSessionEvents {
 
 impl IAudioSessionEvents_Impl for AudioSessionEvents_Impl {
     fn OnStateChanged(&self, newstate: AudioSessionState) -> HRESULT {
-        #[allow(non_upper_case_globals)]
-        let state_name = match newstate {
-            AudioSessionStateActive => "Active",
-            AudioSessionStateInactive => "Inactive",
-            AudioSessionStateExpired => "Expired",
-            _ => "Unknown",
+        let state = match SessionState::from_raw(newstate) {
+            Ok(state) => state,
+            Err(err) => {
+                warn!("OnStateChanged: {err}");
+                return S_OK;
+            }
         };
-        trace!("state change to: {state_name}");
-        #[allow(non_upper_case_globals)]
-        let sessionstate = match newstate {
-            AudioSessionStateActive => SessionState::Active,
-            AudioSessionStateInactive => SessionState::Inactive,
-            AudioSessionStateExpired => SessionState::Expired,
-            _ => return S_OK,
-        };
+        trace!("state change to: {state}");
         if let Some(callback) = &self.callbacks.state {
-            callback(sessionstate);
+            callback(state);
         }
         S_OK
     }
@@ -367,18 +346,13 @@ impl PropertyKey {
 }
 
 /// A structure holding the callbacks for device change notifications
+#[derive(Default)]
 pub struct DeviceEventCallbacks {
     device_state: OptionBox<dyn Fn(String, DeviceState) + Send + Sync>,
     device_added: OptionBox<dyn Fn(String) + Send + Sync>,
     device_removed: OptionBox<dyn Fn(String) + Send + Sync>,
     default_device: OptionBox<dyn Fn(Direction, Role, Option<String>) + Send + Sync>,
     property_value: OptionBox<dyn Fn(String, PropertyKey) + Send + Sync>,
-}
-
-impl Default for DeviceEventCallbacks {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// The callbacks can't be printed, so this shows which ones are set.
@@ -397,13 +371,7 @@ impl fmt::Debug for DeviceEventCallbacks {
 impl DeviceEventCallbacks {
     /// Create a new DeviceEventCallbacks with no callbacks set
     pub fn new() -> Self {
-        Self {
-            device_state: None,
-            device_added: None,
-            device_removed: None,
-            default_device: None,
-            property_value: None,
-        }
+        Self::default()
     }
 
     /// Set a callback for OnDeviceStateChanged notifications.

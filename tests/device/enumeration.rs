@@ -139,23 +139,6 @@ fn device_lookup_round_trips() {
     ));
 }
 
-/// The peak meter returns one value per metered channel.
-///
-/// `get_channels_peak_values` calls the vtable entry by hand, since the generated
-/// wrapper passes Windows a pointer it may not write through.
-#[test]
-fn peak_meter_reports_every_channel() {
-    let Some(fx) = support::fixture() else { return };
-    for device in [&fx.cable.render, &fx.cable.capture] {
-        let meter = device.get_audiometerinformation().unwrap();
-        let channels = meter.get_metering_channel_count().unwrap();
-        let peaks = meter.get_channels_peak_values().unwrap();
-        println!("{}: peaks {peaks:?}", support::describe(device));
-        assert_eq!(peaks.len(), channels as usize);
-        assert!(peaks.iter().all(|p| (0.0..=1.0).contains(p)));
-    }
-}
-
 /// Registering for device notifications and dropping the registration is clean.
 ///
 /// `DeviceEventRegistration` unregisters in its `Drop`, which is hand-written. The
@@ -176,8 +159,7 @@ fn notification_registration_round_trip() {
 
 /// The device meter reports one peak value per metered channel.
 ///
-/// `get_channels_peak_values` sizes the output by the channel count itself, rather
-/// than through the generated wrapper, which only has room for one value. Nothing is
+/// `get_channels_peak_values` sizes the output by the channel count itself. Nothing is
 /// playing, so only the count and the range of the values are checked.
 #[test]
 fn meter_reports_a_peak_per_channel() {

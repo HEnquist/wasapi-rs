@@ -408,18 +408,8 @@ impl<C: FormatChecker> Probing<'_, C> {
 
     /// Probe the rates and channel counts that the driver declares support for.
     /// The declared ranges are real bounds, so none of the guessing of the staged scan is needed.
-    fn all_rates_within_ranges(&mut self, max_channels: usize) -> Vec<WaveFormat> {
-        let declared_channels = self
-            .data_ranges
-            .iter()
-            .map(|range| range.max_channels as usize)
-            .max()
-            .unwrap_or(0);
-        let ceiling = declared_channels.min(max_channels);
-        debug!(
-            "Starting exclusive mode scan with channel ceiling {ceiling}, \
-             the driver declares at most {declared_channels} channels"
-        );
+    fn all_rates_within_ranges(&mut self, ceiling: usize) -> Vec<WaveFormat> {
+        debug!("Starting exclusive mode scan with channel ceiling {ceiling}");
         let mut formats = Vec::new();
         for &rate in ALL_RATES {
             let declared = self.data_ranges.iter().any(|range| {

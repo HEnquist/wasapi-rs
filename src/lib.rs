@@ -23,5 +23,3 @@ pub use bindings::AUDIO_EFFECT_TYPE_ACOUSTIC_ECHO_CANCELLATION;
 
 #[macro_use]
 extern crate log;
-
-extern crate num_integer;

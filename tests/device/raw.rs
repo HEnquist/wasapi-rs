@@ -5,7 +5,8 @@
 // pointer handed out can be wrapped again, the wrapper holds a reference of its own,
 // the interface is looked up rather than assumed, a service the crate does not wrap
 // can be activated through the device, a newer interface version can be reached
-// from the client, and the event handle works in a wait on several handles at once. The caller's side uses the bindings in tests/device/bindings.rs.
+// from the client, and the event handle works in a wait on several handles at once.
+// The caller's side uses the bindings in tests/device/bindings.rs.
 
 use crate::bindings::{
     CLSCTX_ALL, CloseHandle, CreateEventW, HANDLE, IAudioClient, IAudioClient3,

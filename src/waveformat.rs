@@ -142,17 +142,7 @@ impl fmt::Display for WaveFormat {
 
 impl PartialEq for WaveFormat {
     fn eq(&self, other: &Self) -> bool {
-        ({ self.wave_fmt.Format.wFormatTag } == { other.wave_fmt.Format.wFormatTag })
-            && { self.wave_fmt.Format.nChannels } == { other.wave_fmt.Format.nChannels }
-            && { self.wave_fmt.Format.nSamplesPerSec } == { other.wave_fmt.Format.nSamplesPerSec }
-            && { self.wave_fmt.Format.nAvgBytesPerSec } == { other.wave_fmt.Format.nAvgBytesPerSec }
-            && { self.wave_fmt.Format.nBlockAlign } == { other.wave_fmt.Format.nBlockAlign }
-            && { self.wave_fmt.Format.wBitsPerSample } == { other.wave_fmt.Format.wBitsPerSample }
-            && { self.wave_fmt.Format.cbSize } == { other.wave_fmt.Format.cbSize }
-            && unsafe { self.wave_fmt.Samples.wValidBitsPerSample }
-                == unsafe { other.wave_fmt.Samples.wValidBitsPerSample }
-            && { self.wave_fmt.dwChannelMask } == { other.wave_fmt.dwChannelMask }
-            && { self.wave_fmt.SubFormat } == { other.wave_fmt.SubFormat }
+        self.as_bytes() == other.as_bytes()
     }
 }
 
@@ -160,16 +150,7 @@ impl Eq for WaveFormat {}
 
 impl Hash for WaveFormat {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        { self.wave_fmt.Format.wFormatTag }.hash(state);
-        { self.wave_fmt.Format.nChannels }.hash(state);
-        { self.wave_fmt.Format.nSamplesPerSec }.hash(state);
-        { self.wave_fmt.Format.nAvgBytesPerSec }.hash(state);
-        { self.wave_fmt.Format.nBlockAlign }.hash(state);
-        { self.wave_fmt.Format.wBitsPerSample }.hash(state);
-        { self.wave_fmt.Format.cbSize }.hash(state);
-        unsafe { self.wave_fmt.Samples.wValidBitsPerSample }.hash(state);
-        { self.wave_fmt.dwChannelMask }.hash(state);
-        { self.wave_fmt.SubFormat }.hash(state);
+        self.as_bytes().hash(state);
     }
 }
 
@@ -259,19 +240,7 @@ impl WaveFormat {
             SampleType::Float => KSDATAFORMAT_SUBTYPE_IEEE_FLOAT,
             SampleType::Int => KSDATAFORMAT_SUBTYPE_PCM,
         };
-        // Only max 18 mask channel positions are defined,
-        // https://docs.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible
-        let mask = if let Some(given_mask) = channel_mask {
-            given_mask
-        } else {
-            match channels {
-                ch if ch <= 18 => {
-                    // setting bit for each channel
-                    (1 << ch) - 1
-                }
-                _ => 0,
-            }
-        };
+        let mask = channel_mask.unwrap_or_else(|| make_simple_channelmask(channels));
         let wave_fmt = WAVEFORMATEXTENSIBLE {
             Format: wave_format,
             Samples: sample,
@@ -353,6 +322,12 @@ impl WaveFormat {
             dwChannelMask: self.wave_fmt.dwChannelMask,
         };
         Ok(WaveFormat { wave_fmt })
+    }
+
+    /// The bytes of the whole struct, for comparing and hashing.
+    fn as_bytes(&self) -> &[u8; size_of::<WAVEFORMATEXTENSIBLE>()] {
+        // SAFETY: The struct is packed, so it has no padding and every byte is initialised.
+        unsafe { &*std::ptr::from_ref(&self.wave_fmt).cast() }
     }
 
     /// get a reference of type &WAVEFORMATEX, used internally
