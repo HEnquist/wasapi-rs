@@ -43,6 +43,7 @@ use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::iter::FusedIterator;
 use std::mem::{self, ManuallyDrop, size_of};
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
@@ -1092,7 +1093,7 @@ pub struct AudioClient {
     direction: Direction,
     sharemode: Option<ShareMode>,
     timingmode: Option<TimingMode>,
-    bytes_per_frame: Option<usize>,
+    bytes_per_frame: Option<NonZeroUsize>,
     origin: Option<Origin>,
     /// Kept so that the retry in [AudioClient::initialize_client] can set them on the new client.
     properties: Option<AudioClientProperties>,
@@ -1439,8 +1440,8 @@ impl AudioClient {
     /// Always set the stream up with [AudioClient::initialize_client],
     /// and use this interface only for what the crate does not cover.
     /// Initialising it directly leaves the frame size unset,
-    /// which makes [AudioCaptureClient::read_from_device] panic and
-    /// [AudioRenderClient::write_to_device] play noise without reporting an error.
+    /// and then [AudioClient::get_audiorenderclient] and [AudioClient::get_audiocaptureclient]
+    /// return [WasapiError::ClientNotInit].
     pub fn as_raw(&self) -> *mut c_void {
         self.client.as_raw()
     }
@@ -1816,7 +1817,7 @@ impl AudioClient {
         self.direction = direction;
         self.sharemode = Some(sharemode);
         self.timingmode = Some(timing);
-        self.bytes_per_frame = Some(wavefmt.get_blockalign() as usize);
+        self.bytes_per_frame = NonZeroUsize::new(wavefmt.get_blockalign() as usize);
         Ok(())
     }
 
@@ -1900,7 +1901,7 @@ impl AudioClient {
         let client = unsafe { self.client.GetService::<IAudioRenderClient>()? };
         Ok(AudioRenderClient {
             client,
-            bytes_per_frame: self.bytes_per_frame.unwrap_or_default(),
+            bytes_per_frame: self.bytes_per_frame.ok_or(WasapiError::ClientNotInit)?,
         })
     }
 
@@ -1910,7 +1911,7 @@ impl AudioClient {
         Ok(AudioCaptureClient {
             client,
             sharemode: self.sharemode,
-            bytes_per_frame: self.bytes_per_frame.unwrap_or_default(),
+            bytes_per_frame: self.bytes_per_frame.ok_or(WasapiError::ClientNotInit)?,
         })
     }
 
@@ -2126,7 +2127,7 @@ impl AudioClient {
 
         self.sharemode = Some(ShareMode::Shared);
         self.timingmode = Some(timing_mode);
-        self.bytes_per_frame = Some(wavefmt.get_blockalign() as usize);
+        self.bytes_per_frame = NonZeroUsize::new(wavefmt.get_blockalign() as usize);
 
         Ok(())
     }
@@ -2693,7 +2694,7 @@ fn copy_from_deque(dest: &mut [u8], src: &mut VecDeque<u8>) {
 #[derive(Debug)]
 pub struct AudioRenderClient {
     client: IAudioRenderClient,
-    bytes_per_frame: usize,
+    bytes_per_frame: NonZeroUsize,
 }
 
 impl AudioRenderClient {
@@ -2705,10 +2706,8 @@ impl AudioRenderClient {
     ///
     /// Returns [WasapiError::DataLengthMismatch] if the slice does not hold a whole number of frames.
     pub fn write_to_device(&self, data: &[u8], buffer_flags: Option<BufferFlags>) -> WasapiRes<()> {
-        // The frame size is zero when the client was not initialised through this crate.
-        // Any data is then a mismatch, as when the caller gave the frame count.
-        let nbr_frames = data.len().checked_div(self.bytes_per_frame).unwrap_or(0);
-        let nbr_bytes = nbr_frames * self.bytes_per_frame;
+        let nbr_frames = data.len() / self.bytes_per_frame;
+        let nbr_bytes = nbr_frames * self.bytes_per_frame.get();
         if nbr_bytes != data.len() {
             return Err(WasapiError::DataLengthMismatch {
                 received: data.len(),
@@ -2748,7 +2747,7 @@ impl AudioRenderClient {
         if nbr_frames == 0 {
             return Ok(());
         }
-        let nbr_bytes = nbr_frames * self.bytes_per_frame;
+        let nbr_bytes = nbr_frames * self.bytes_per_frame.get();
         if nbr_bytes > data.len() {
             return Err(WasapiError::DataLengthTooShort {
                 received: data.len(),
@@ -2857,7 +2856,7 @@ impl BufferFlags {
 pub struct AudioCaptureClient {
     client: IAudioCaptureClient,
     sharemode: Option<ShareMode>,
-    bytes_per_frame: usize,
+    bytes_per_frame: NonZeroUsize,
 }
 
 impl AudioCaptureClient {
@@ -2884,9 +2883,6 @@ impl AudioCaptureClient {
     /// Packets flagged as silent are written as zeros, since WASAPI says their data should be ignored.
     pub fn read_from_device(&self, data: &mut [u8]) -> WasapiRes<(u32, BufferInfo)> {
         let data_len_in_frames = data.len() / self.bytes_per_frame;
-        if data_len_in_frames == 0 {
-            return Ok((0, BufferInfo::none()));
-        }
         let mut buffer_ptr = ptr::null_mut();
         let mut nbr_frames_returned = 0;
         let mut index: u64 = 0;
@@ -2905,7 +2901,7 @@ impl AudioCaptureClient {
         };
         let buffer_info = BufferInfo::new(flags, index, timestamp);
         if nbr_frames_returned == 0 {
-            unsafe { self.client.ReleaseBuffer(nbr_frames_returned).ok()? };
+            // There is no need to release a buffer of 0 bytes
             return Ok((0, buffer_info));
         }
         if data_len_in_frames < nbr_frames_returned as usize {
@@ -2918,7 +2914,7 @@ impl AudioCaptureClient {
                 expected: nbr_frames_returned as usize,
             });
         }
-        let len_in_bytes = nbr_frames_returned as usize * self.bytes_per_frame;
+        let len_in_bytes = nbr_frames_returned as usize * self.bytes_per_frame.get();
         if buffer_info.flags.silent {
             data[..len_in_bytes].fill(0);
         } else {
@@ -2955,7 +2951,7 @@ impl AudioCaptureClient {
             // There is no need to release a buffer of 0 bytes
             return Ok(buffer_info);
         }
-        let len_in_bytes = nbr_frames_returned as usize * self.bytes_per_frame;
+        let len_in_bytes = nbr_frames_returned as usize * self.bytes_per_frame.get();
         let old_len = data.len();
         if buffer_info.flags.silent {
             data.resize(old_len + len_in_bytes, 0);
@@ -3077,10 +3073,8 @@ impl AudioEffectsManager {
             None
         };
 
-        if !audio_effects.is_null() {
-            // Free the memory allocated for the audio effects.
-            unsafe { CoTaskMemFree(audio_effects.cast()) };
-        }
+        // Free the memory allocated for the audio effects.
+        unsafe { CoTaskMemFree(audio_effects.cast()) };
 
         Ok(effects)
     }
