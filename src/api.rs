@@ -32,10 +32,10 @@ use crate::bindings::{
     PKEY_Device_FriendlyName, PKEY_DeviceInterface_FriendlyName,
     PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, PROPERTYKEY, PROPVARIANT, PropVariantClear,
-    PropVariantToStringAlloc, S_OK, STGM_READ, StringFromIID,
-    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, VT_BLOB, WAIT_OBJECT_0, WAVEFORMATEX,
-    WaitForSingleObject, eCapture, eCommunications, eConsole, eMultimedia, eRender, out,
-    out_interface, tagPROPVARIANT_0, tagPROPVARIANT_0_0, tagPROPVARIANT_0_0_0,
+    PropVariantToStringAlloc, S_OK, STGM_READ, VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, VT_BLOB,
+    WAIT_OBJECT_0, WAVEFORMATEX, WaitForSingleObject, eCapture, eCommunications, eConsole,
+    eMultimedia, eRender, out, out_interface, tagPROPVARIANT_0, tagPROPVARIANT_0_0,
+    tagPROPVARIANT_0_0_0,
 };
 use num_integer::Integer;
 use std::cmp;
@@ -943,7 +943,7 @@ fn activated_client(
 enum State {
     /// Not polled yet.
     Created {
-        path: WasapiRes<HSTRING>,
+        path: HSTRING,
         params: Option<Box<LoopbackParams>>,
     },
     /// Started, and waiting for Windows.
@@ -992,7 +992,6 @@ fn start_activation(
 pub struct PendingActivation {
     state: State,
     direction: Direction,
-    sharemode: Option<ShareMode>,
     origin: Option<Origin>,
 }
 
@@ -1006,21 +1005,12 @@ impl fmt::Debug for PendingActivation {
 
 impl PendingActivation {
     /// An activation of an [AudioClient]. `params` are for process loopback only.
-    fn new(
-        path: WasapiRes<HSTRING>,
-        params: Option<Box<LoopbackParams>>,
-        direction: Direction,
-        sharemode: Option<ShareMode>,
-    ) -> Self {
+    fn new(path: HSTRING, params: Option<Box<LoopbackParams>>, direction: Direction) -> Self {
         // A process loopback client cannot be activated again from the path alone.
-        let origin = match (&path, &params) {
-            (Ok(path), None) => Some(Origin::Path(path.clone())),
-            _ => None,
-        };
+        let origin = params.is_none().then(|| Origin::Path(path.clone()));
         PendingActivation {
             state: State::Created { path, params },
             direction,
-            sharemode,
             origin,
         }
     }
@@ -1037,7 +1027,7 @@ impl Future for PendingActivation {
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let client = match mem::replace(&mut self.state, State::Done) {
             State::Created { path, params } => {
-                self.state = start_activation(path?, params, cx.waker())?;
+                self.state = start_activation(path, params, cx.waker())?;
                 return Poll::Pending;
             }
             State::Running { operation, waker } => {
@@ -1055,7 +1045,7 @@ impl Future for PendingActivation {
         Poll::Ready(Ok(AudioClient {
             client,
             direction: self.direction,
-            sharemode: self.sharemode,
+            sharemode: None,
             timingmode: None,
             bytes_per_frame: None,
             origin: self.origin.take(),
@@ -1082,7 +1072,7 @@ impl Origin {
                 Ok(unsafe { device.device.Activate::<IAudioClient>(CLSCTX_ALL, None)? })
             }
             Origin::Path(path) => {
-                let activation = PendingActivation::new(Ok(path.clone()), None, direction, None);
+                let activation = PendingActivation::new(path.clone(), None, direction);
                 Ok(activation.join()?.client)
             }
         }
@@ -1200,12 +1190,7 @@ impl AudioClient {
         };
         // SAFETY: the constant is a valid nul terminated string.
         let path = unsafe { VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK.to_hstring() };
-        PendingActivation::new(
-            Ok(path),
-            Some(params),
-            Direction::Render,
-            Some(ShareMode::Shared),
-        )
+        PendingActivation::new(path, Some(params), Direction::Render)
     }
 
     /// Creates an [AudioClient] on the default device of a direction,
@@ -1269,12 +1254,9 @@ impl AudioClient {
             Direction::Render => DEVINTERFACE_AUDIO_RENDER,
             Direction::Capture => DEVINTERFACE_AUDIO_CAPTURE,
         };
-        // PWSTR is a transparent wrapper around the `*mut u16` that StringFromIID writes.
-        let path = out(|p: *mut PWSTR| unsafe { StringFromIID(&class, p.cast()) })
-            .map_err(WasapiError::from)
-            .and_then(take_pwstr)
-            .map(HSTRING::from);
-        PendingActivation::new(path, None, direction, None)
+        // The Debug impl of GUID is the canonical hyphenated form, and the path needs braces around it.
+        let path = HSTRING::from(format!("{{{class:?}}}"));
+        PendingActivation::new(path, None, direction)
     }
 
     /// Creates an [AudioClient] on the device with the given device interface path.
@@ -1316,9 +1298,6 @@ impl AudioClient {
     /// which is usually the case once the WinRT classes have been used,
     /// and then the activation works without initialising COM on that thread.
     ///
-    /// A path containing a nul character is rejected with `E_INVALIDARG`,
-    /// since it would otherwise be cut short at the nul.
-    ///
     /// # Non-functional methods
     /// There is no [Device] behind a client made this way,
     /// so everything that needs one is unavailable.
@@ -1330,12 +1309,12 @@ impl AudioClient {
     /// Marked `no_run` because it needs a running audio service, which a build
     /// machine may not have. The behaviour is covered by the device backed tests.
     /// ```no_run
-    /// use wasapi::{AudioClient, Direction, StreamMode};
+    /// use wasapi::{AudioClient, Direction, HSTRING, StreamMode};
     ///
     /// windows_core::init_mta().unwrap();
     /// // From DeviceInformation.Id, for example.
     /// let path = r"\\?\SWD#MMDEVAPI#{0.0.0.00000000}.{f34f553a-b91d-4484-9455-960340b7cdcd}#{e6327cad-dcec-4949-ae8a-991e976a79d2}";
-    /// let mut audio_client = AudioClient::from_device_path(path, Direction::Render).join().unwrap();
+    /// let mut audio_client = AudioClient::from_device_path(HSTRING::from(path), Direction::Render).join().unwrap();
     /// let format = audio_client.get_mixformat().unwrap();
     /// let (default_period, _min_period) = audio_client.get_device_period().unwrap();
     /// let mode = StreamMode::EventsShared {
@@ -1345,15 +1324,10 @@ impl AudioClient {
     /// audio_client.initialize_client(&format, Direction::Render, mode, None).unwrap();
     /// ```
     pub fn from_device_path(
-        device_interface_path: &str,
+        device_interface_path: HSTRING,
         direction: Direction,
     ) -> PendingActivation {
-        let path = if device_interface_path.contains('\0') {
-            Err(windows_core::Error::from(E_INVALIDARG).into())
-        } else {
-            Ok(HSTRING::from(device_interface_path))
-        };
-        PendingActivation::new(path, None, direction, None)
+        PendingActivation::new(device_interface_path, None, direction)
     }
 
     /// Build an [AudioClient] from a raw COM interface pointer to an audio client

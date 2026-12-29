@@ -150,11 +150,6 @@ pub unsafe fn PropVariantToStringAlloc(
     unsafe { PropVariantToStringAlloc(propvar, ppszout as _) }
 }
 #[inline]
-pub unsafe fn StringFromIID(rclsid: *const IID, lplpsz: *mut LPOLESTR) -> windows_core::HRESULT {
-    windows_core::link!("ole32.dll" "system" fn StringFromIID(rclsid : *const IID, lplpsz : *mut LPOLESTR) -> windows_core::HRESULT);
-    unsafe { StringFromIID(rclsid, lplpsz as _) }
-}
-#[inline]
 pub unsafe fn WaitForSingleObject(hhandle: HANDLE, dwmilliseconds: DWORD) -> DWORD {
     windows_core::link!("kernel32.dll" "system" fn WaitForSingleObject(hhandle : HANDLE, dwmilliseconds : DWORD) -> DWORD);
     unsafe { WaitForSingleObject(hhandle, dwmilliseconds) }
@@ -3607,7 +3602,6 @@ pub type LONG = i32;
 pub type LONGLONG = i64;
 pub type LPCGUID = *const windows_core::GUID;
 pub type LPDWORD = *mut u32;
-pub type LPOLESTR = *mut u16;
 pub type LPOVERLAPPED = *mut OVERLAPPED;
 pub type LPSAFEARRAY = *mut SAFEARRAY;
 pub type LPSECURITY_ATTRIBUTES = *mut SECURITY_ATTRIBUTES;

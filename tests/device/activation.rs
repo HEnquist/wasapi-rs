@@ -178,7 +178,7 @@ fn device_path_client_streams() {
     ] {
         let path = interface_path(&device.get_id().unwrap(), direction);
         println!("activating {path}");
-        let mut client = AudioClient::from_device_path(&path, direction)
+        let mut client = AudioClient::from_device_path(path.into(), direction)
             .join()
             .expect("from_device_path failed");
         assert_eq!(client.get_direction(), direction);
@@ -220,7 +220,7 @@ fn device_path_client_allows_exclusive() {
         return;
     };
     let path = interface_path(&fixture.cable.render.get_id().unwrap(), Direction::Render);
-    let mut client = AudioClient::from_device_path(&path, Direction::Render)
+    let mut client = AudioClient::from_device_path(path.into(), Direction::Render)
         .join()
         .unwrap();
     let wanted = WaveFormat::new(16, 16, SampleType::Int, 48000, 2, None);
@@ -257,7 +257,7 @@ fn device_path_client_rejects_bare_endpoint_id() {
         return;
     };
     let id = fixture.cable.render.get_id().unwrap();
-    let error = AudioClient::from_device_path(&id, Direction::Render)
+    let error = AudioClient::from_device_path(id.into(), Direction::Render)
         .join()
         .expect_err("the bare endpoint id was accepted as a path");
     assert!(

@@ -160,7 +160,6 @@ CoCreateInstance
 CoInitializeEx
 CoUninitialize
 CoTaskMemFree
-StringFromIID
 CLSCTX_ALL
 COINIT_APARTMENTTHREADED
 COINIT_MULTITHREADED
