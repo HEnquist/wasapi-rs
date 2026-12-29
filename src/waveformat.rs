@@ -171,7 +171,7 @@ impl Hash for WaveFormat {
 
 impl WaveFormat {
     /// Parse a potentially unaligned byte slice containing a WAVEFORMATEX or WAVEFORMATEXTENSIBLE.
-    pub fn parse_from_blob_bytes(blob: &[u8]) -> WasapiRes<Self> {
+    pub const fn parse_from_blob_bytes(blob: &[u8]) -> WasapiRes<Self> {
         if blob.len() < size_of::<WAVEFORMATEX>() {
             return Err(WasapiError::UnsupportedFormat);
         }
@@ -192,7 +192,9 @@ impl WaveFormat {
 
             let waveformatextensible: WAVEFORMATEXTENSIBLE =
                 unsafe { std::ptr::read_unaligned(blob.as_ptr().cast()) };
-            return Ok(waveformatextensible.into());
+            return Ok(WaveFormat {
+                wave_fmt: waveformatextensible,
+            });
         }
 
         Self::from_waveformatex(waveformatex)
@@ -212,7 +214,7 @@ impl WaveFormat {
     /// `size_of::<WAVEFORMATEX>() + cbSize` bytes, where `cbSize` is the value in the header.
     /// A pointer returned by WASAPI, for example from `GetMixFormat`, meets this.
     /// A pointer to a lone `WAVEFORMATEX` does not, when the format tag says extensible.
-    pub unsafe fn parse(waveformatex: *const c_void) -> WasapiRes<Self> {
+    pub const unsafe fn parse(waveformatex: *const c_void) -> WasapiRes<Self> {
         let waveformatex = waveformatex.cast::<WAVEFORMATEX>();
         // SAFETY: The caller guarantees that the pointer is valid for reads of at least a WAVEFORMATEX.
         let header = unsafe { std::ptr::read(waveformatex) };
@@ -226,7 +228,9 @@ impl WaveFormat {
             // for reads of the size given by cbSize, so it covers a full WAVEFORMATEXTENSIBLE.
             let waveformatextensible: WAVEFORMATEXTENSIBLE =
                 unsafe { std::ptr::read(waveformatex.cast::<WAVEFORMATEXTENSIBLE>()) };
-            return Ok(waveformatextensible.into());
+            return Ok(WaveFormat {
+                wave_fmt: waveformatextensible,
+            });
         }
         Self::from_waveformatex(header)
     }
@@ -237,7 +241,7 @@ impl WaveFormat {
     /// If the default is not accepted, try again using a zero mask, `Some(0)`,
     /// which assigns no speaker positions.
     /// See [make_channelmasks] for the masks that are worth trying, and in which order.
-    pub fn new(
+    pub const fn new(
         storebits: usize,
         validbits: usize,
         sample_type: SampleType,
@@ -287,7 +291,7 @@ impl WaveFormat {
     }
 
     /// Create from a [WAVEFORMATEX](https://docs.microsoft.com/en-us/previous-versions/dd757713(v=vs.85)) structure
-    pub(crate) fn from_waveformatex(wavefmt: WAVEFORMATEX) -> WasapiRes<Self> {
+    pub(crate) const fn from_waveformatex(wavefmt: WAVEFORMATEX) -> WasapiRes<Self> {
         let validbits = wavefmt.wBitsPerSample as usize;
         let blockalign = wavefmt.nBlockAlign as usize;
         let samplerate = wavefmt.nSamplesPerSec as usize;
@@ -323,7 +327,7 @@ impl WaveFormat {
     /// so that only the WAVEFORMATEX part of it is passed on to Wasapi.
     /// The extensible fields are copied over unchanged, so that the accessors
     /// keep describing the same format as the original.
-    pub fn to_waveformatex(&self) -> WasapiRes<Self> {
+    pub const fn to_waveformatex(&self) -> WasapiRes<Self> {
         let blockalign = self.wave_fmt.Format.nBlockAlign;
         let samplerate = self.wave_fmt.Format.nSamplesPerSec;
         let channels = self.wave_fmt.Format.nChannels;
@@ -359,7 +363,7 @@ impl WaveFormat {
     }
 
     /// get a reference of type &WAVEFORMATEX, used internally
-    pub(crate) fn as_waveformatex_ref(&self) -> &WAVEFORMATEX {
+    pub(crate) const fn as_waveformatex_ref(&self) -> &WAVEFORMATEX {
         &self.wave_fmt.Format
     }
 
@@ -373,37 +377,37 @@ impl WaveFormat {
     /// and is then only a `WAVEFORMATEX` to whoever reads it.
     ///
     /// The pointer is borrowed, and stays valid only as long as the [WaveFormat] does.
-    pub fn as_raw(&self) -> *const c_void {
+    pub const fn as_raw(&self) -> *const c_void {
         std::ptr::from_ref(&self.wave_fmt).cast()
     }
 
     /// Read nBlockAlign.
-    pub fn get_blockalign(&self) -> u32 {
+    pub const fn get_blockalign(&self) -> u32 {
         self.wave_fmt.Format.nBlockAlign as u32
     }
 
     /// Read nAvgBytesPerSec.
-    pub fn get_avgbytespersec(&self) -> u32 {
+    pub const fn get_avgbytespersec(&self) -> u32 {
         self.wave_fmt.Format.nAvgBytesPerSec
     }
 
     /// Read wBitsPerSample.
-    pub fn get_bitspersample(&self) -> u16 {
+    pub const fn get_bitspersample(&self) -> u16 {
         self.wave_fmt.Format.wBitsPerSample
     }
 
     /// Read wValidBitsPerSample.
-    pub fn get_validbitspersample(&self) -> u16 {
+    pub const fn get_validbitspersample(&self) -> u16 {
         unsafe { self.wave_fmt.Samples.wValidBitsPerSample }
     }
 
     /// Read nSamplesPerSec.
-    pub fn get_samplespersec(&self) -> u32 {
+    pub const fn get_samplespersec(&self) -> u32 {
         self.wave_fmt.Format.nSamplesPerSec
     }
 
     /// Read nChannels.
-    pub fn get_nchannels(&self) -> u16 {
+    pub const fn get_nchannels(&self) -> u16 {
         self.wave_fmt.Format.nChannels
     }
 
@@ -411,12 +415,12 @@ impl WaveFormat {
     ///
     /// The mask is a bit field of channel positions,
     /// see [make_channelmasks] for how to read one.
-    pub fn get_dwchannelmask(&self) -> u32 {
+    pub const fn get_dwchannelmask(&self) -> u32 {
         self.wave_fmt.dwChannelMask
     }
 
     /// Read SubFormat.
-    pub fn get_subformat(&self) -> WasapiRes<SampleType> {
+    pub const fn get_subformat(&self) -> WasapiRes<SampleType> {
         let subfmt = match self.wave_fmt.SubFormat {
             KSDATAFORMAT_SUBTYPE_IEEE_FLOAT => SampleType::Float,
             KSDATAFORMAT_SUBTYPE_PCM => SampleType::Int,
@@ -532,7 +536,7 @@ pub fn make_channelmasks(channels: usize) -> Vec<u32> {
 /// Above the 18 channel positions [that are defined](https://docs.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible)
 /// it returns a zero, which is the only option left for such formats,
 /// since there are no positions to assign, see [make_channelmasks].
-pub fn make_simple_channelmask(channels: usize) -> u32 {
+pub const fn make_simple_channelmask(channels: usize) -> u32 {
     match channels {
         1..=18 => {
             // setting bit for each channel
