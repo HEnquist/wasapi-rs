@@ -86,6 +86,10 @@ const CUSTOM_SPEAKER_4POINT1_SURROUND: u32 = KSAUDIO_SPEAKER_SURROUND | SPEAKER_
 const CUSTOM_SPEAKER_6POINT1: u32 = KSAUDIO_SPEAKER_5POINT1 | SPEAKER_BACK_CENTER;
 const CUSTOM_SPEAKER_6POINT1_SURROUND: u32 = KSAUDIO_SPEAKER_5POINT1_SURROUND | SPEAKER_BACK_CENTER;
 
+/// The `cbSize` of a WAVEFORMATEXTENSIBLE, the number of bytes after the WAVEFORMATEX part.
+const EXTENSIBLE_CB_SIZE: u16 =
+    (size_of::<WAVEFORMATEXTENSIBLE>() - size_of::<WAVEFORMATEX>()) as u16;
+
 /// Struct wrapping a [WAVEFORMATEXTENSIBLE](https://docs.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible) format descriptor.
 ///
 /// The fields are read through the getters, and [WaveFormat::as_raw] gives a pointer
@@ -178,24 +182,14 @@ impl WaveFormat {
 
         let waveformatex: WAVEFORMATEX = unsafe { std::ptr::read_unaligned(blob.as_ptr().cast()) };
 
-        if waveformatex.wFormatTag == WAVE_FORMAT_EXTENSIBLE {
-            const ATLEAST_SIZE: usize =
-                size_of::<WAVEFORMATEXTENSIBLE>() - size_of::<WAVEFORMATEX>();
-            if waveformatex.cbSize < ATLEAST_SIZE as u16 {
-                return Err(WasapiError::UnsupportedFormat);
-            }
-
-            let declared_size = size_of::<WAVEFORMATEX>() + waveformatex.cbSize as usize;
-            if blob.len() < declared_size {
-                return Err(WasapiError::UnsupportedFormat);
-            }
-
-            let waveformatextensible: WAVEFORMATEXTENSIBLE =
-                unsafe { std::ptr::read_unaligned(blob.as_ptr().cast()) };
-            return Ok(waveformatextensible.into());
+        let declared_size = size_of::<WAVEFORMATEX>() + waveformatex.cbSize as usize;
+        if waveformatex.wFormatTag == WAVE_FORMAT_EXTENSIBLE && blob.len() < declared_size {
+            return Err(WasapiError::UnsupportedFormat);
         }
 
-        Self::from_waveformatex(waveformatex)
+        // SAFETY: The blob holds everything that parse reads, and both structs are packed,
+        // so any alignment will do.
+        unsafe { Self::parse(blob.as_ptr().cast()) }
     }
 
     /// Parse a [WAVEFORMATEX](https://docs.microsoft.com/en-us/previous-versions/dd757713(v=vs.85)) structure and
@@ -217,16 +211,17 @@ impl WaveFormat {
         // SAFETY: The caller guarantees that the pointer is valid for reads of at least a WAVEFORMATEX.
         let header = unsafe { std::ptr::read(waveformatex) };
         if header.wFormatTag == WAVE_FORMAT_EXTENSIBLE {
-            const ATLEAST_SIZE: usize =
-                size_of::<WAVEFORMATEXTENSIBLE>() - size_of::<WAVEFORMATEX>();
-            if header.cbSize < ATLEAST_SIZE as u16 {
+            if header.cbSize < EXTENSIBLE_CB_SIZE {
                 return Err(WasapiError::UnsupportedFormat);
             }
             // SAFETY: The size check passed, and the caller guarantees that the pointer is valid
             // for reads of the size given by cbSize, so it covers a full WAVEFORMATEXTENSIBLE.
-            let waveformatextensible: WAVEFORMATEXTENSIBLE =
+            let mut wave_fmt =
                 unsafe { std::ptr::read(waveformatex.cast::<WAVEFORMATEXTENSIBLE>()) };
-            return Ok(waveformatextensible.into());
+            // A larger struct, such as WAVEFORMATEXTENSIBLE_IEC61937, is cut short here,
+            // and the size must match what is kept.
+            wave_fmt.Format.cbSize = EXTENSIBLE_CB_SIZE;
+            return Ok(WaveFormat { wave_fmt });
         }
         Self::from_waveformatex(header)
     }
@@ -249,7 +244,7 @@ impl WaveFormat {
         let byterate = samplerate * blockalign;
 
         let wave_format = WAVEFORMATEX {
-            cbSize: 22,
+            cbSize: EXTENSIBLE_CB_SIZE,
             nAvgBytesPerSec: byterate as u32,
             nBlockAlign: blockalign as u16,
             nChannels: channels as u16,
@@ -298,7 +293,9 @@ impl WaveFormat {
             WAVE_FORMAT_IEEE_FLOAT => SampleType::Float,
             _ => return Err(WasapiError::UnsupportedFormat),
         };
-        let storebits = 8 * blockalign / channels;
+        let storebits = (8 * blockalign)
+            .checked_div(channels)
+            .ok_or(WasapiError::UnsupportedFormat)?;
         Ok(WaveFormat::new(
             storebits,
             validbits,
@@ -423,12 +420,6 @@ impl WaveFormat {
             _ => return Err(WasapiError::UnsupportedSubformat(self.wave_fmt.SubFormat)),
         };
         Ok(subfmt)
-    }
-}
-
-impl From<WAVEFORMATEXTENSIBLE> for WaveFormat {
-    fn from(wave_fmt: WAVEFORMATEXTENSIBLE) -> Self {
-        WaveFormat { wave_fmt }
     }
 }
 
@@ -577,5 +568,34 @@ mod tests {
         assert!(packed.to_waveformatex().is_err());
         let padded = WaveFormat::new(32, 24, SampleType::Int, 48000, 2, None);
         assert!(padded.to_waveformatex().is_err());
+    }
+
+    /// The bytes of a format, followed by `extra` more that `cbSize` accounts for.
+    fn blob_of(format: &WaveFormat, extra: usize) -> Vec<u8> {
+        let mut wave_fmt = format.wave_fmt;
+        wave_fmt.Format.cbSize += extra as u16;
+        let bytes: [u8; size_of::<WAVEFORMATEXTENSIBLE>()] =
+            unsafe { std::mem::transmute(wave_fmt) };
+        [bytes.as_slice(), &vec![0; extra]].concat()
+    }
+
+    #[test]
+    fn a_larger_struct_is_cut_to_an_extensible() {
+        // As large as a WAVEFORMATEXTENSIBLE_IEC61937.
+        let format = WaveFormat::new(16, 16, SampleType::Int, 48000, 2, None);
+        let blob = blob_of(&format, 12);
+        assert_eq!(blob.len(), 52);
+        let parsed = WaveFormat::parse_from_blob_bytes(&blob).unwrap();
+        assert_eq!({ parsed.wave_fmt.Format.cbSize }, 22);
+        assert_eq!(parsed, format);
+        // A blob that is shorter than it claims is refused.
+        assert!(WaveFormat::parse_from_blob_bytes(&blob[..51]).is_err());
+    }
+
+    #[test]
+    fn a_format_without_channels_is_refused() {
+        let format = WaveFormat::new(16, 16, SampleType::Int, 48000, 0, None);
+        let blob = blob_of(&format.to_waveformatex().unwrap(), 0);
+        assert!(WaveFormat::parse_from_blob_bytes(&blob).is_err());
     }
 }
