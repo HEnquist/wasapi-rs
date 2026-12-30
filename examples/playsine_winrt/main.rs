@@ -80,10 +80,9 @@ fn main() {
         }
         None => default_id,
     };
-    let id = id.to_string();
     info!("Opening {id}");
 
-    let mut audio_client = AudioClient::from_device_path(&id, Direction::Render)
+    let mut audio_client = AudioClient::from_device_path(id.into(), Direction::Render)
         .join()
         .unwrap();
 

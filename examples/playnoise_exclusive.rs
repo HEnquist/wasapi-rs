@@ -71,7 +71,10 @@ fn main() {
                 // Some of the possible errors. See the documentation for the full list and descriptions.
                 // https://docs.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize
                 match werr.code() {
-                    E_INVALIDARG => error!("IAudioClient::Initialize: Invalid argument"),
+                    E_INVALIDARG => {
+                        error!("IAudioClient::Initialize: Invalid argument");
+                        panic!("IAudioClient::Initialize failed");
+                    }
                     AUDCLNT_E_DEVICE_IN_USE => {
                         error!("IAudioClient::Initialize: The device is already in use");
                         panic!("IAudioClient::Initialize failed");

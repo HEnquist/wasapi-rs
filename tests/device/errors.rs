@@ -151,8 +151,8 @@ fn write_errors() {
 
 /// Both deque variants move the same bytes the slice variants do.
 ///
-/// The deque paths index into two ring buffer halves by hand, so they are worth a run
-/// of their own rather than being assumed to match the slice versions.
+/// The deque paths do their own length accounting, so they are worth a run of their own
+/// rather than being assumed to match the slice versions.
 #[test]
 fn deque_variants_move_whole_frames() {
     let Some(fx) = support::fixture() else { return };
@@ -207,33 +207,33 @@ fn short_read_keeps_the_packet() {
     let capture = opened.client.get_audiocaptureclient().unwrap();
 
     opened.client.start_stream().unwrap();
-    // A one frame packet would make the short slice empty, and an empty slice
-    // returns before the packet is looked at. Shared mode packets are a whole
-    // engine period, so this only rules out something unexpected.
     let mut announced = 0;
     for _ in 0..200 {
         std::thread::sleep(std::time::Duration::from_millis(5));
         announced = capture.get_next_packet_size().unwrap().unwrap() as usize;
-        if announced > 1 {
+        if announced > 0 {
             break;
         }
     }
     // Stopped, so that no further packets arrive while the reads run.
     opened.client.stop_stream().unwrap();
-    assert!(announced > 1, "no packet of more than one frame arrived");
+    assert!(announced > 0, "no packet arrived");
 
-    let mut buffer = vec![0u8; (announced - 1) * blockalign];
-    let error = capture
-        .read_from_device(&mut buffer)
-        .expect_err("a short read succeeded");
-    assert!(
-        matches!(
-            error,
-            WasapiError::DataLengthTooShort { received, expected }
-                if received == announced - 1 && expected == announced
-        ),
-        "a short read of a {announced} frame packet gave {error}"
-    );
+    // One frame short, and too short for even a single frame.
+    for frames in [announced - 1, 0] {
+        let mut buffer = vec![0u8; frames * blockalign];
+        let error = capture
+            .read_from_device(&mut buffer)
+            .expect_err("a short read succeeded");
+        assert!(
+            matches!(
+                error,
+                WasapiError::DataLengthTooShort { received, expected }
+                    if received == frames && expected == announced
+            ),
+            "a {frames} frame read of a {announced} frame packet gave {error}"
+        );
+    }
 
     let mut buffer = vec![0u8; announced * blockalign];
     let (read, _info) = capture
@@ -292,14 +292,14 @@ fn aec_reports_cleanly_on_a_device_without_it() {
     println!("the cable reports AEC support: {supported}");
 
     if !supported {
-        // AcousticEchoCancellationControl has no Debug, so unwrap the error by hand.
-        match opened.client.get_aec_control() {
-            Ok(_) => panic!("get_aec_control succeeded on a device without AEC"),
-            Err(error) => assert!(
-                support::is_hresult(&error, E_NOINTERFACE),
-                "get_aec_control gave {error}, expected E_NOINTERFACE"
-            ),
-        }
+        let error = opened
+            .client
+            .get_aec_control()
+            .expect_err("get_aec_control succeeded on a device without AEC");
+        assert!(
+            support::is_hresult(&error, E_NOINTERFACE),
+            "get_aec_control gave {error}, expected E_NOINTERFACE"
+        );
     }
 }
 
@@ -364,9 +364,10 @@ fn process_loopback_reports_its_limitations() {
     };
 
     // Every method the documentation lists as non-functional, except get_buffer_size,
-    // which it says returns a huge number rather than an error.
+    // which it says can return a huge number rather than an error,
+    // and get_available_space_in_frames, which needs an initialised client.
     let format = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
-    let broken: [(&str, bool); 7] = [
+    let broken: [(&str, bool); 6] = [
         ("get_mixformat", client.get_mixformat().is_err()),
         (
             "is_supported",
@@ -384,10 +385,6 @@ fn process_loopback_reports_its_limitations() {
                 .is_err(),
         ),
         ("get_current_padding", client.get_current_padding().is_err()),
-        (
-            "get_available_space_in_frames",
-            client.get_available_space_in_frames().is_err(),
-        ),
     ];
     for (name, failed) in broken {
         assert!(
@@ -414,4 +411,5 @@ fn process_loopback_reports_its_limitations() {
     assert_eq!(client.get_sharemode(), Some(ShareMode::Shared));
     assert_eq!(client.get_timing_mode(), Some(TimingMode::Events));
     assert!(client.get_audiocaptureclient().is_ok());
+    assert!(client.get_available_space_in_frames().is_err());
 }

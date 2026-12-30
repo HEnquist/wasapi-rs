@@ -5,7 +5,8 @@
 // pointer handed out can be wrapped again, the wrapper holds a reference of its own,
 // the interface is looked up rather than assumed, a service the crate does not wrap
 // can be activated through the device, a newer interface version can be reached
-// from the client, and the event handle works in a wait on several handles at once. The caller's side uses the bindings in tests/device/bindings.rs.
+// from the client, and the event handle works in a wait on several handles at once.
+// The caller's side uses the bindings in tests/device/bindings.rs.
 
 use crate::bindings::{
     CLSCTX_ALL, CloseHandle, CreateEventW, HANDLE, IAudioClient, IAudioClient3,
@@ -137,6 +138,36 @@ fn engine_period_through_as_raw() {
         min <= default && default <= max,
         "the default is outside the range"
     );
+}
+
+/// A client initialised behind the crate's back gives no render or capture client.
+///
+/// The crate never saw the format, so it has no frame size to do its length checks with.
+#[test]
+fn initialize_through_as_raw_is_reported() {
+    let Some(fx) = support::fixture() else { return };
+
+    for device in [&fx.cable.render, &fx.cable.capture] {
+        let client = device.get_iaudioclient().unwrap();
+        let format = client.get_mixformat().unwrap();
+        let raw = client.as_raw();
+        let raw_client =
+            unsafe { IAudioClient::from_raw_borrowed(&raw) }.expect("as_raw gave a null pointer");
+        // Shared mode is 0, and so are the flags of a polled stream without conversion.
+        unsafe { raw_client.Initialize(0, 0, 200_000, 0, format.as_raw().cast(), None) }
+            .ok()
+            .expect("could not initialise the raw client");
+
+        let error = match device.get_direction() {
+            Direction::Render => client.get_audiorenderclient().map(drop),
+            Direction::Capture => client.get_audiocaptureclient().map(drop),
+        }
+        .expect_err("got a client without a frame size");
+        assert!(
+            matches!(error, WasapiError::ClientNotInit),
+            "expected ClientNotInit, got {error}"
+        );
+    }
 }
 
 /// The stream's event handle works in a wait on several handles at once.

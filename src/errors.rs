@@ -90,11 +90,9 @@ pub enum WasapiError {
     DataLengthTooShort { received: usize, expected: usize },
     #[error("Handle wait timed out")]
     EventTimeout,
-    #[error("Cant use automatic format conversion in exclusive mode")]
-    AutomaticFormatConversionInExclusiveMode,
-    #[error("Cant use Loopback with exclusive mode")]
+    #[error("Can't use loopback with exclusive mode")]
     LoopbackWithExclusiveMode,
-    #[error("Cant render to a capture device")]
+    #[error("Can't render to a capture device")]
     RenderToCaptureDevice,
     #[error("Windows returned an error: {0}")]
     Windows(#[from] windows_core::Error),
