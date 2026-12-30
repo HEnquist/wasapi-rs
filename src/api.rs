@@ -1562,14 +1562,28 @@ impl AudioClient {
     /// If an accepted format is found, this is returned.
     /// The returned format carries the mask that was accepted, which may differ
     /// from the one that was asked for.
-    /// An error means no accepted format was found.
+    ///
+    /// If none is found, the error is [WasapiError::UnsupportedFormat].
+    /// An error that is about the device instead of the format ends the search,
+    /// and is returned as [WasapiError::Windows] with one of these codes:
+    /// - [AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED](crate::AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED),
+    ///   exclusive mode is turned off for the device in the Windows sound settings.
+    ///   Microsoft only documents this code for `Initialize`, but the format query returns it too.
+    /// - [AUDCLNT_E_DEVICE_INVALIDATED](crate::AUDCLNT_E_DEVICE_INVALIDATED)
+    /// - [AUDCLNT_E_RESOURCES_INVALIDATED](crate::AUDCLNT_E_RESOURCES_INVALIDATED)
+    /// - [AUDCLNT_E_SERVICE_NOT_RUNNING](crate::AUDCLNT_E_SERVICE_NOT_RUNNING)
     pub fn is_supported_exclusive_with_quirks(
         &self,
         wave_fmt: &WaveFormat,
     ) -> WasapiRes<WaveFormat> {
+        let is_accepted =
+            |wave_fmt: &WaveFormat| match self.is_supported(wave_fmt, ShareMode::Exclusive) {
+                Ok(_) => Ok(true),
+                Err(err) if err.is_device_error() => Err(err),
+                Err(_) => Ok(false),
+            };
         let mut wave_fmt = wave_fmt.clone();
-        let supported_direct = self.is_supported(&wave_fmt, ShareMode::Exclusive);
-        if supported_direct.is_ok() {
+        if is_accepted(&wave_fmt)? {
             debug!("The requested format is supported as provided");
             return Ok(wave_fmt);
         }
@@ -1579,10 +1593,7 @@ impl AudioClient {
             match wave_fmt.to_waveformatex() {
                 Ok(wave_formatex) => {
                     debug!("Repeating query with format as WAVEFORMATEX");
-                    if self
-                        .is_supported(&wave_formatex, ShareMode::Exclusive)
-                        .is_ok()
-                    {
+                    if is_accepted(&wave_formatex)? {
                         debug!("The requested format is supported as WAVEFORMATEX");
                         return Ok(wave_formatex);
                     }
@@ -1596,7 +1607,7 @@ impl AudioClient {
         for mask in masks {
             debug!("Repeating query with channel mask: {mask:#010b}");
             wave_fmt.wave_fmt.dwChannelMask = mask;
-            if self.is_supported(&wave_fmt, ShareMode::Exclusive).is_ok() {
+            if is_accepted(&wave_fmt)? {
                 debug!("The requested format is supported with a modified mask: {mask:#010b}");
                 return Ok(wave_fmt);
             }

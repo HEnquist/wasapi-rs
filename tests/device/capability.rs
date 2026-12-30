@@ -312,7 +312,7 @@ fn quirks_helper_returns_a_usable_format() {
 fn probe_matches_is_supported() {
     let Some(fx) = support::fixture() else { return };
     let mut probe = CapabilityProbe::new(&fx.cable.render).expect("CapabilityProbe::new failed");
-    let found = probe.supported_formats(48000, 2);
+    let found = probe.supported_formats(48000, 2).unwrap();
     // Keyed on the sample type as well as the bit depths, since S32 and F32 are both
     // 32 in 32 and would otherwise be indistinguishable here.
     let reported: Vec<(u16, u16, SampleType)> = found.iter().map(describe_bits).collect();
@@ -360,7 +360,7 @@ fn probe_full_scan_agrees_with_declared_ranges() {
         let ranges = probe.data_ranges().to_vec();
 
         let start = std::time::Instant::now();
-        let found = probe.supported_formats_all_rates();
+        let found = probe.supported_formats_all_rates().unwrap();
         println!(
             "the full scan found {} formats in {:.1} s",
             found.len(),
@@ -418,9 +418,9 @@ fn probe_with_and_without_ranges_agree() {
         out
     };
 
-    let bounded = describe(probe.supported_formats_at_rate(48000));
+    let bounded = describe(probe.supported_formats_at_rate(48000).unwrap());
     probe.set_data_ranges(Vec::new());
-    let staged = describe(probe.supported_formats_at_rate(48000));
+    let staged = describe(probe.supported_formats_at_rate(48000).unwrap());
     assert_eq!(
         bounded, staged,
         "the bounded scan and the staged scan disagree at 48 kHz"

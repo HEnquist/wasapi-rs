@@ -146,6 +146,13 @@ impl FormatChecker for AudioClient {
 /// A device that another process holds in exclusive mode can still be probed,
 /// and gives the same answers as an idle one.
 ///
+/// # Errors
+///
+/// A format that the device refuses is left out of the result.
+/// An error that is about the device instead of the format ends the probing and is returned,
+/// see [is_supported_exclusive_with_quirks](AudioClient::is_supported_exclusive_with_quirks)
+/// for which ones those are.
+///
 /// # Channel masks
 ///
 /// Each returned format carries the first channel mask the device accepted for that channel count,
@@ -168,10 +175,10 @@ impl FormatChecker for AudioClient {
 /// let mut probe = CapabilityProbe::new(&device)?;
 ///
 /// // Everything the device accepts at 48 kHz.
-/// let formats = probe.supported_formats_at_rate(48000);
+/// let formats = probe.supported_formats_at_rate(48000)?;
 ///
 /// // Everything the device accepts, at any rate.
-/// let all = probe.supported_formats_all_rates();
+/// let all = probe.supported_formats_all_rates()?;
 /// # Ok(())
 /// # }
 /// ```
@@ -221,12 +228,17 @@ impl CapabilityProbe {
     /// Get the formats the device accepts at the given sample rate and channel count.
     ///
     /// This is the cheapest probe, at most one query per sample format.
-    pub fn supported_formats(&mut self, samplerate: usize, channels: usize) -> Vec<WaveFormat> {
-        self.probing()
-            .formats(samplerate, channels, CANDIDATE_FORMATS)
+    pub fn supported_formats(
+        &mut self,
+        samplerate: usize,
+        channels: usize,
+    ) -> WasapiRes<Vec<WaveFormat>> {
+        Ok(self
+            .probing()
+            .formats(samplerate, channels, CANDIDATE_FORMATS)?
             .into_iter()
             .map(|(_, wave_fmt)| wave_fmt)
-            .collect()
+            .collect())
     }
 
     /// Get the formats the device accepts at the given sample rate,
@@ -241,12 +253,12 @@ impl CapabilityProbe {
     /// so a format that only works at a single channel count is still found.
     /// Use [CapabilityProbe::supported_formats] instead
     /// when only one channel count is of interest.
-    pub fn supported_formats_at_rate(&mut self, samplerate: usize) -> Vec<WaveFormat> {
+    pub fn supported_formats_at_rate(&mut self, samplerate: usize) -> WasapiRes<Vec<WaveFormat>> {
         let mut probing = self.probing();
         let ceiling = probing.channel_ceiling();
-        probing
-            .rate(samplerate, 1..=ceiling, CANDIDATE_FORMATS, false)
-            .formats
+        Ok(probing
+            .rate(samplerate, 1..=ceiling, CANDIDATE_FORMATS, false)?
+            .formats)
     }
 
     /// Get the formats the device accepts at any of the standard sample rates,
@@ -256,7 +268,7 @@ impl CapabilityProbe {
     /// This is the full scan, and the most expensive probe by far.
     /// Without any [DataRange]s it is also the one that leans hardest
     /// on the pruning heuristics, see the [struct documentation](CapabilityProbe).
-    pub fn supported_formats_all_rates(&mut self) -> Vec<WaveFormat> {
+    pub fn supported_formats_all_rates(&mut self) -> WasapiRes<Vec<WaveFormat>> {
         let mut probing = self.probing();
         let ceiling = probing.channel_ceiling();
         probing.all_rates(ceiling)
@@ -292,10 +304,10 @@ impl<C: FormatChecker> Probing<'_, C> {
         samplerate: usize,
         channels: usize,
         candidates: &[Candidate],
-    ) -> Vec<(Candidate, WaveFormat)> {
+    ) -> WasapiRes<Vec<(Candidate, WaveFormat)>> {
         let mut supported = Vec::new();
         if channels == 0 {
-            return supported;
+            return Ok(supported);
         }
         let mut preferred_mask = self.channel_masks.get(&channels).copied();
         if let Some(mask) = preferred_mask {
@@ -316,9 +328,13 @@ impl<C: FormatChecker> Probing<'_, C> {
                 );
                 continue;
             }
-            let Ok(accepted) = self.checker.check_exclusive(&requested) else {
-                trace!("Unsupported {samplerate} Hz, {channels} ch, format {candidate:?}");
-                continue;
+            let accepted = match self.checker.check_exclusive(&requested) {
+                Ok(accepted) => accepted,
+                Err(err) if err.is_device_error() => return Err(err),
+                Err(_) => {
+                    trace!("Unsupported {samplerate} Hz, {channels} ch, format {candidate:?}");
+                    continue;
+                }
             };
             trace!("Supported {samplerate} Hz, {channels} ch, format {candidate:?}");
             if accepted.wave_fmt.Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE {
@@ -336,7 +352,7 @@ impl<C: FormatChecker> Probing<'_, C> {
                 supported.push((*candidate, requested));
             }
         }
-        supported
+        Ok(supported)
     }
 
     /// Probe a single rate for the given channel counts.
@@ -348,7 +364,7 @@ impl<C: FormatChecker> Probing<'_, C> {
         channel_counts: I,
         candidates: &[Candidate],
         narrow: bool,
-    ) -> RateProbe
+    ) -> WasapiRes<RateProbe>
     where
         I: IntoIterator<Item = usize>,
     {
@@ -361,7 +377,7 @@ impl<C: FormatChecker> Probing<'_, C> {
         let mut narrowed: Option<Vec<Candidate>> = None;
         for channels in channel_counts {
             let active = narrowed.as_deref().unwrap_or(candidates);
-            let supported = self.formats(samplerate, channels, active);
+            let supported = self.formats(samplerate, channels, active)?;
             if supported.is_empty() {
                 trace!("No supported formats at {samplerate} Hz, {channels} ch");
                 continue;
@@ -384,7 +400,7 @@ impl<C: FormatChecker> Probing<'_, C> {
                 .formats
                 .extend(supported.into_iter().map(|(_, wave_fmt)| wave_fmt));
         }
-        result
+        Ok(result)
     }
 
     /// The highest channel count to probe.
@@ -399,7 +415,7 @@ impl<C: FormatChecker> Probing<'_, C> {
     }
 
     /// Probe all the standard rates, up to the given channel count.
-    fn all_rates(&mut self, ceiling: usize) -> Vec<WaveFormat> {
+    fn all_rates(&mut self, ceiling: usize) -> WasapiRes<Vec<WaveFormat>> {
         if !self.data_ranges.is_empty() {
             return self.all_rates_within_ranges(ceiling);
         }
@@ -408,7 +424,7 @@ impl<C: FormatChecker> Probing<'_, C> {
 
     /// Probe the rates and channel counts that the driver declares support for.
     /// The declared ranges are real bounds, so none of the guessing of the staged scan is needed.
-    fn all_rates_within_ranges(&mut self, max_channels: usize) -> Vec<WaveFormat> {
+    fn all_rates_within_ranges(&mut self, max_channels: usize) -> WasapiRes<Vec<WaveFormat>> {
         let declared_channels = self
             .data_ranges
             .iter()
@@ -429,16 +445,16 @@ impl<C: FormatChecker> Probing<'_, C> {
                 trace!("Skipping {rate} Hz, the driver declares no range for it");
                 continue;
             }
-            let result = self.rate(rate, 1..=ceiling, CANDIDATE_FORMATS, false);
+            let result = self.rate(rate, 1..=ceiling, CANDIDATE_FORMATS, false)?;
             formats.extend(result.formats);
         }
         debug!("The exclusive mode scan found {} formats", formats.len());
-        formats
+        Ok(formats)
     }
 
     /// Probe all the standard rates in stages, pruning the search as it goes.
     /// This is what is left when the driver declares nothing.
-    fn all_rates_staged(&mut self, max_channels: usize) -> Vec<WaveFormat> {
+    fn all_rates_staged(&mut self, max_channels: usize) -> WasapiRes<Vec<WaveFormat>> {
         debug!("Starting staged exclusive mode scan with channel ceiling {max_channels}");
         let mut formats = Vec::new();
         let mut channel_counts = BTreeSet::new();
@@ -469,7 +485,7 @@ impl<C: FormatChecker> Probing<'_, C> {
                     max_channels
                 };
                 let candidates = learned.as_deref().unwrap_or(CANDIDATE_FORMATS);
-                let result = self.rate(rate, 1..=limit, candidates, true);
+                let result = self.rate(rate, 1..=limit, candidates, true)?;
                 if let Some(&highest) = result.channel_counts.iter().next_back() {
                     hit[family_nbr] = true;
                     channel_limit = channel_limit.max(highest);
@@ -505,7 +521,7 @@ impl<C: FormatChecker> Probing<'_, C> {
         };
         for &rate in REMAINING_RATES {
             let candidates = learned.as_deref().unwrap_or(CANDIDATE_FORMATS);
-            let result = self.rate(rate, remaining_counts.iter().copied(), candidates, true);
+            let result = self.rate(rate, remaining_counts.iter().copied(), candidates, true)?;
             if learned.is_none() && !result.supported_candidates.is_empty() {
                 debug!(
                     "Learned the sample formats {:?} from {rate} Hz, reusing them",
@@ -516,7 +532,7 @@ impl<C: FormatChecker> Probing<'_, C> {
             formats.extend(result.formats);
         }
         debug!("The exclusive mode scan found {} formats", formats.len());
-        formats
+        Ok(formats)
     }
 }
 
@@ -534,7 +550,9 @@ struct RateProbe {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{WasapiError, make_channelmasks};
+    use crate::{
+        AUDCLNT_E_DEVICE_INVALIDATED, E_INVALIDARG, HRESULT, WasapiError, make_channelmasks,
+    };
     use std::cell::RefCell;
 
     /// Build a probing state for a fake device, without any declared ranges.
@@ -593,6 +611,7 @@ mod tests {
         skipped_channels: Vec<usize>,
         formats: Vec<Candidate>,
         mono_only_formats: Vec<Candidate>,
+        failure: Option<(usize, HRESULT)>,
         queries: RefCell<Vec<Query>>,
     }
 
@@ -604,6 +623,7 @@ mod tests {
                 skipped_channels: Vec::new(),
                 formats: formats.to_vec(),
                 mono_only_formats: Vec::new(),
+                failure: None,
                 queries: RefCell::new(Vec::new()),
             }
         }
@@ -617,6 +637,12 @@ mod tests {
         /// Punch a hole in the supported channel counts.
         fn without_channels(mut self, channels: &[usize]) -> Self {
             self.skipped_channels = channels.to_vec();
+            self
+        }
+
+        /// Make every query at a rate fail with the given Windows error.
+        fn failing_at(mut self, samplerate: usize, code: HRESULT) -> Self {
+            self.failure = Some((samplerate, code));
             self
         }
 
@@ -653,6 +679,12 @@ mod tests {
                 mask: wave_fmt.get_dwchannelmask(),
                 candidate,
             });
+            match self.failure {
+                Some((rate, code)) if rate == samplerate => {
+                    return Err(WasapiError::Windows(code.into()));
+                }
+                _ => {}
+            }
             if !self.rates.contains(&samplerate)
                 || channels > self.max_channels
                 || self.skipped_channels.contains(&channels)
@@ -685,7 +717,9 @@ mod tests {
     fn probe_returns_the_supported_formats() {
         let device = FakeDevice::new(&[48000], 2, &[S16, S32]);
         let mut masks = ChannelMaskMap::new();
-        let supported = probing(&device, &mut masks).formats(48000, 2, CANDIDATE_FORMATS);
+        let supported = probing(&device, &mut masks)
+            .formats(48000, 2, CANDIDATE_FORMATS)
+            .unwrap();
 
         let found: Vec<Candidate> = supported.iter().map(|(c, _)| *c).collect();
         assert_eq!(found, vec![S16, S32]);
@@ -702,16 +736,19 @@ mod tests {
         assert!(
             probing(&device, &mut masks)
                 .formats(44100, 2, CANDIDATE_FORMATS)
+                .unwrap()
                 .is_empty()
         );
         assert!(
             probing(&device, &mut masks)
                 .formats(48000, 4, CANDIDATE_FORMATS)
+                .unwrap()
                 .is_empty()
         );
         assert!(
             probing(&device, &mut masks)
                 .formats(48000, 0, CANDIDATE_FORMATS)
+                .unwrap()
                 .is_empty()
         );
     }
@@ -722,12 +759,16 @@ mod tests {
         let mut masks = ChannelMaskMap::new();
         let accepted = FakeDevice::accepted_mask(2);
 
-        probing(&device, &mut masks).formats(48000, 2, CANDIDATE_FORMATS);
+        probing(&device, &mut masks)
+            .formats(48000, 2, CANDIDATE_FORMATS)
+            .unwrap();
         assert_eq!(masks.get(&2), Some(&accepted));
         // The first query of the first probe still uses the default mask.
         assert_ne!(device.queries_for(48000, 2)[0].mask, accepted);
 
-        probing(&device, &mut masks).formats(96000, 2, CANDIDATE_FORMATS);
+        probing(&device, &mut masks)
+            .formats(96000, 2, CANDIDATE_FORMATS)
+            .unwrap();
         // The cached mask is used from the very first query of the second probe.
         assert!(
             device
@@ -741,7 +782,9 @@ mod tests {
     fn the_formats_are_narrowed_after_the_first_channel_count() {
         let device = FakeDevice::new(&[48000], 4, &[S32]);
         let mut masks = ChannelMaskMap::new();
-        let result = probing(&device, &mut masks).rate(48000, 1..=4, CANDIDATE_FORMATS, true);
+        let result = probing(&device, &mut masks)
+            .rate(48000, 1..=4, CANDIDATE_FORMATS, true)
+            .unwrap();
 
         assert_eq!(result.supported_candidates, vec![S32]);
         assert_eq!(result.channel_counts, BTreeSet::from([1, 2, 3, 4]));
@@ -759,7 +802,9 @@ mod tests {
         // S32 only works with one channel, which narrowing would drop after the first count.
         let device = FakeDevice::new(&[48000], 4, &[S16, S32]).only_with_one_channel(&[S32]);
         let mut masks = ChannelMaskMap::new();
-        let result = probing(&device, &mut masks).rate(48000, 1..=4, CANDIDATE_FORMATS, false);
+        let result = probing(&device, &mut masks)
+            .rate(48000, 1..=4, CANDIDATE_FORMATS, false)
+            .unwrap();
 
         assert_eq!(result.supported_candidates, vec![S16, S32]);
         for channels in 1..=4 {
@@ -775,8 +820,9 @@ mod tests {
         // A device with a gap, it takes two and four channels but not three.
         let device = FakeDevice::new(&[48000], 4, &[S16]).without_channels(&[3]);
         let mut masks = ChannelMaskMap::new();
-        let mut result =
-            probing(&device, &mut masks).rate(48000, [2, 3, 4], CANDIDATE_FORMATS, true);
+        let mut result = probing(&device, &mut masks)
+            .rate(48000, [2, 3, 4], CANDIDATE_FORMATS, true)
+            .unwrap();
         result.formats.retain(|fmt| fmt.get_nchannels() == 4);
         assert_eq!(result.channel_counts, BTreeSet::from([2, 4]));
         assert_eq!(result.formats.len(), 1);
@@ -788,6 +834,7 @@ mod tests {
         let mut masks = ChannelMaskMap::new();
         let mut found: Vec<(u32, u16, u16, u16)> = probing(&device, &mut masks)
             .all_rates(8)
+            .unwrap()
             .iter()
             .map(describe)
             .collect();
@@ -811,6 +858,7 @@ mod tests {
         let mut masks = ChannelMaskMap::new();
         let found: Vec<u32> = probing(&device, &mut masks)
             .all_rates(8)
+            .unwrap()
             .iter()
             .map(|fmt| fmt.get_samplespersec())
             .collect();
@@ -827,7 +875,7 @@ mod tests {
     fn the_full_scan_limits_the_channel_counts_of_the_later_rates() {
         let device = FakeDevice::new(&[48000, 44100, 32000], 2, &[S16]);
         let mut masks = ChannelMaskMap::new();
-        probing(&device, &mut masks).all_rates(8);
+        probing(&device, &mut masks).all_rates(8).unwrap();
 
         // The first rate probes the full range, the ceiling drops to two after that.
         assert!(device.queries().iter().any(|q| q.channels == 8));
@@ -854,6 +902,7 @@ mod tests {
         let ranges = [declared(2, (16, 16), (44100, 48000))];
         let found: Vec<(u32, u16, u16, u16)> = probing_with(&device, &mut masks, &ranges)
             .all_rates(DEFAULT_MAX_CHANNELS)
+            .unwrap()
             .iter()
             .map(describe)
             .collect();
@@ -889,6 +938,7 @@ mod tests {
         let mut masks = ChannelMaskMap::new();
         let staged: Vec<u32> = probing(&device, &mut masks)
             .all_rates(8)
+            .unwrap()
             .iter()
             .map(|fmt| fmt.get_samplespersec())
             .collect();
@@ -899,6 +949,7 @@ mod tests {
         let ranges = [declared(2, (16, 32), (48000, 384000))];
         let bounded: Vec<u32> = probing_with(&device, &mut masks, &ranges)
             .all_rates(8)
+            .unwrap()
             .iter()
             .map(|fmt| fmt.get_samplespersec())
             .collect();
@@ -911,7 +962,9 @@ mod tests {
         let device = FakeDevice::new(&[48000], 4, &[S16, S32]).only_with_one_channel(&[S32]);
         let mut masks = ChannelMaskMap::new();
         let ranges = [declared(4, (16, 32), (48000, 48000))];
-        let found = probing_with(&device, &mut masks, &ranges).all_rates(4);
+        let found = probing_with(&device, &mut masks, &ranges)
+            .all_rates(4)
+            .unwrap();
         assert_eq!(describe(&found[0]), (48000, 1, 16, 16));
         assert_eq!(describe(&found[1]), (48000, 1, 32, 32));
         // Every channel count is probed with all four integer candidates that
@@ -943,7 +996,12 @@ mod tests {
     fn the_full_scan_of_a_device_without_support_finds_nothing() {
         let device = FakeDevice::new(&[], 0, &[]);
         let mut masks = ChannelMaskMap::new();
-        assert!(probing(&device, &mut masks).all_rates(2).is_empty());
+        assert!(
+            probing(&device, &mut masks)
+                .all_rates(2)
+                .unwrap()
+                .is_empty()
+        );
         assert!(masks.is_empty());
         // Nothing was found, so the low rates are probed with the full channel range.
         assert!(
@@ -952,5 +1010,36 @@ mod tests {
                 .iter()
                 .any(|q| q.samplerate == 32000 && q.channels == 2)
         );
+    }
+
+    #[test]
+    fn a_device_error_ends_the_scan() {
+        let ranges = [declared(2, (16, 16), (48000, 192000))];
+        // Without and with declared ranges, since those are separate scans.
+        for data_ranges in [&[], &ranges[..]] {
+            let device = FakeDevice::new(&[48000, 192000], 2, &[S16])
+                .failing_at(96000, AUDCLNT_E_DEVICE_INVALIDATED);
+            let mut masks = ChannelMaskMap::new();
+            let error = probing_with(&device, &mut masks, data_ranges)
+                .all_rates(2)
+                .unwrap_err();
+            assert!(
+                matches!(&error, WasapiError::Windows(e) if e.code() == AUDCLNT_E_DEVICE_INVALIDATED),
+                "the scan gave {error}"
+            );
+            // The failing query is the last one.
+            let queries = device.queries();
+            assert_eq!(queries.iter().filter(|q| q.samplerate == 96000).count(), 1);
+            assert_eq!(queries.last().unwrap().samplerate, 96000);
+        }
+    }
+
+    #[test]
+    fn any_other_error_counts_as_not_supported() {
+        let device = FakeDevice::new(&[44100, 48000], 1, &[S16]).failing_at(96000, E_INVALIDARG);
+        let mut masks = ChannelMaskMap::new();
+        let found = probing(&device, &mut masks).all_rates(1).unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(!device.queries_for(96000, 1).is_empty());
     }
 }
