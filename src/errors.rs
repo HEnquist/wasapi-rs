@@ -102,6 +102,23 @@ pub enum WasapiError {
     FromUtf16Error(#[from] std::string::FromUtf16Error),
 }
 
+impl WasapiError {
+    /// Check if an error from a format query is about the device rather than the format,
+    /// which means that every other format would fail the same way.
+    pub(crate) fn is_device_error(&self) -> bool {
+        matches!(
+            self,
+            WasapiError::Windows(err) if matches!(
+                err.code(),
+                AUDCLNT_E_DEVICE_INVALIDATED
+                    | AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED
+                    | AUDCLNT_E_RESOURCES_INVALIDATED
+                    | AUDCLNT_E_SERVICE_NOT_RUNNING
+            )
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

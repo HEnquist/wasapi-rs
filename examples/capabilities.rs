@@ -55,7 +55,7 @@ fn main() {
         println!("The driver declares {} ranges.", probe.data_ranges().len());
     }
     let start = Instant::now();
-    let formats = probe.supported_formats_all_rates();
+    let formats = probe.supported_formats_all_rates().unwrap();
     println!("The scan took {} ms.", start.elapsed().as_millis());
 
     // Group the formats by channel count and sample rate.

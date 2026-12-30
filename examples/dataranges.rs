@@ -34,11 +34,11 @@ fn describe(wave_fmt: &WaveFormat) -> Described {
     )
 }
 
-fn scan(probe: &mut CapabilityProbe) -> (BTreeSet<Described>, u128) {
+fn scan(probe: &mut CapabilityProbe) -> Result<(BTreeSet<Described>, u128), WasapiError> {
     let start = Instant::now();
-    let formats = probe.supported_formats_all_rates();
+    let formats = probe.supported_formats_all_rates()?;
     let elapsed = start.elapsed().as_millis();
-    (formats.iter().map(describe).collect(), elapsed)
+    Ok((formats.iter().map(describe).collect(), elapsed))
 }
 
 fn main() {
@@ -100,7 +100,13 @@ fn main() {
         // Clear the ranges to get the staged scan, for comparison.
         let mut plain = CapabilityProbe::new(&device).unwrap();
         plain.set_data_ranges(Vec::new());
-        let (staged, staged_time) = scan(&mut plain);
+        let (staged, staged_time) = match scan(&mut plain) {
+            Ok(result) => result,
+            Err(err) => {
+                println!("  could not scan the device: {err}");
+                continue;
+            }
+        };
         println!(
             "  the staged scan found {} formats in {staged_time} ms",
             staged.len()
@@ -111,7 +117,7 @@ fn main() {
         }
         let mut bounded = CapabilityProbe::new(&device).unwrap();
         bounded.set_data_ranges(ranges);
-        let (found, found_time) = scan(&mut bounded);
+        let (found, found_time) = scan(&mut bounded).unwrap();
         println!(
             "  the bounded scan found {} formats in {found_time} ms",
             found.len()
