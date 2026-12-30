@@ -171,7 +171,7 @@ impl Hash for WaveFormat {
 
 impl WaveFormat {
     /// Parse a potentially unaligned byte slice containing a WAVEFORMATEX or WAVEFORMATEXTENSIBLE.
-    pub const fn parse_from_blob_bytes(blob: &[u8]) -> WasapiRes<Self> {
+    pub fn parse_from_blob_bytes(blob: &[u8]) -> WasapiRes<Self> {
         if blob.len() < size_of::<WAVEFORMATEX>() {
             return Err(WasapiError::UnsupportedFormat);
         }
@@ -192,9 +192,7 @@ impl WaveFormat {
 
             let waveformatextensible: WAVEFORMATEXTENSIBLE =
                 unsafe { std::ptr::read_unaligned(blob.as_ptr().cast()) };
-            return Ok(WaveFormat {
-                wave_fmt: waveformatextensible,
-            });
+            return Ok(waveformatextensible.into());
         }
 
         Self::from_waveformatex(waveformatex)
@@ -214,7 +212,7 @@ impl WaveFormat {
     /// `size_of::<WAVEFORMATEX>() + cbSize` bytes, where `cbSize` is the value in the header.
     /// A pointer returned by WASAPI, for example from `GetMixFormat`, meets this.
     /// A pointer to a lone `WAVEFORMATEX` does not, when the format tag says extensible.
-    pub const unsafe fn parse(waveformatex: *const c_void) -> WasapiRes<Self> {
+    pub unsafe fn parse(waveformatex: *const c_void) -> WasapiRes<Self> {
         let waveformatex = waveformatex.cast::<WAVEFORMATEX>();
         // SAFETY: The caller guarantees that the pointer is valid for reads of at least a WAVEFORMATEX.
         let header = unsafe { std::ptr::read(waveformatex) };
@@ -228,9 +226,7 @@ impl WaveFormat {
             // for reads of the size given by cbSize, so it covers a full WAVEFORMATEXTENSIBLE.
             let waveformatextensible: WAVEFORMATEXTENSIBLE =
                 unsafe { std::ptr::read(waveformatex.cast::<WAVEFORMATEXTENSIBLE>()) };
-            return Ok(WaveFormat {
-                wave_fmt: waveformatextensible,
-            });
+            return Ok(waveformatextensible.into());
         }
         Self::from_waveformatex(header)
     }
@@ -291,7 +287,7 @@ impl WaveFormat {
     }
 
     /// Create from a [WAVEFORMATEX](https://docs.microsoft.com/en-us/previous-versions/dd757713(v=vs.85)) structure
-    pub(crate) const fn from_waveformatex(wavefmt: WAVEFORMATEX) -> WasapiRes<Self> {
+    pub(crate) fn from_waveformatex(wavefmt: WAVEFORMATEX) -> WasapiRes<Self> {
         let validbits = wavefmt.wBitsPerSample as usize;
         let blockalign = wavefmt.nBlockAlign as usize;
         let samplerate = wavefmt.nSamplesPerSec as usize;
