@@ -12,16 +12,17 @@
 // Left out:
 // - AcousticEchoCancellationControl, since the cable has no AEC, see `errors`.
 // - DeviceCollection, which is not agile and stays !Send, like Device.
-// - The callback objects of EventRegistration and DeviceEventRegistration. They are
-//   the crate's own, and windows-core makes `#[implement]` objects agile.
+// - The callback objects of EventRegistration, DeviceEventRegistration and
+//   EndpointVolumeRegistration. They are the crate's own, and windows-core makes
+//   `#[implement]` objects agile.
 
 use crate::activation::{Handler, interface_path};
 use crate::bindings::{
     ActivateAudioInterfaceAsync, CLSCTX_ALL, CoCreateInstance,
     IActivateAudioInterfaceCompletionHandler, IAgileObject, IAudioCaptureClient, IAudioClient,
-    IAudioClock, IAudioEffectsManager, IAudioMeterInformation, IAudioRenderClient,
-    IAudioSessionControl, IAudioSessionManager, IAudioSessionManager2, IMMDevice,
-    IMMDeviceEnumerator, IMarshal, MMDeviceEnumerator, MSHCTX_INPROC, MSHLFLAGS_NORMAL,
+    IAudioClock, IAudioEffectsManager, IAudioEndpointVolume, IAudioMeterInformation,
+    IAudioRenderClient, IAudioSessionControl, IAudioSessionManager, IAudioSessionManager2,
+    IMMDevice, IMMDeviceEnumerator, IMarshal, MMDeviceEnumerator, MSHCTX_INPROC, MSHLFLAGS_NORMAL,
 };
 use crate::support;
 use std::sync::{Arc, Condvar, Mutex};
@@ -186,6 +187,14 @@ fn meter_is_agile() {
     let meter: IAudioMeterInformation =
         unsafe { device.Activate(CLSCTX_ALL as u32, None) }.unwrap();
     assert!(agility(&meter).is_some());
+}
+
+#[test]
+fn endpoint_volume_is_agile() {
+    let Some(fx) = support::fixture() else { return };
+    let device = raw_device(&fx.cable.render);
+    let volume: IAudioEndpointVolume = unsafe { device.Activate(CLSCTX_ALL as u32, None) }.unwrap();
+    assert!(agility(&volume).is_some());
 }
 
 /// The device is not agile, which is why [Device] stays `!Send`.

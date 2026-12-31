@@ -40,6 +40,8 @@ ENDPOINT_HARDWARE_SUPPORT_METER
 ENDPOINT_HARDWARE_SUPPORT_MUTE
 ENDPOINT_HARDWARE_SUPPORT_VOLUME
 IAudioMeterInformation
+IAudioEndpointVolume
+IAudioEndpointVolumeCallback
 
 // Error and status codes of the audio client, re-exported by the crate.
 AUDCLNT_E_ALREADY_INITIALIZED

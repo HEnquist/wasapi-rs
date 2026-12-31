@@ -291,6 +291,20 @@ pub struct AUDIO_EFFECT {
 pub type AUDIO_EFFECT_STATE = i32;
 pub const AUDIO_EFFECT_STATE_ON: AUDIO_EFFECT_STATE = 1;
 pub type AUDIO_STREAM_CATEGORY = i32;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AUDIO_VOLUME_NOTIFICATION_DATA {
+    pub guidEventContext: windows_core::GUID,
+    pub bMuted: windows_core::BOOL,
+    pub fMasterVolume: f32,
+    pub nChannels: UINT,
+    pub afChannelVolumes: [f32; 1],
+}
+impl Default for AUDIO_VOLUME_NOTIFICATION_DATA {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
 pub const AudioCategory_Alerts: AUDIO_STREAM_CATEGORY = 4;
 pub const AudioCategory_Communications: AUDIO_STREAM_CATEGORY = 3;
 pub const AudioCategory_FarFieldSpeech: AUDIO_STREAM_CATEGORY = 12;
@@ -1404,6 +1418,336 @@ pub struct IAudioEffectsManager_Vtbl {
         AUDIO_EFFECT_STATE,
     ) -> windows_core::HRESULT,
 }
+windows_core::imp::define_interface!(
+    IAudioEndpointVolume,
+    IAudioEndpointVolume_Vtbl,
+    0x5cdf2c82_841e_4546_9722_0cf74078229a
+);
+windows_core::imp::interface_hierarchy!(IAudioEndpointVolume, windows_core::IUnknown);
+impl IAudioEndpointVolume {
+    pub unsafe fn RegisterControlChangeNotify<P0>(&self, pnotify: P0) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IAudioEndpointVolumeCallback>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).RegisterControlChangeNotify)(
+                windows_core::Interface::as_raw(self),
+                pnotify.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn UnregisterControlChangeNotify<P0>(&self, pnotify: P0) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IAudioEndpointVolumeCallback>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).UnregisterControlChangeNotify)(
+                windows_core::Interface::as_raw(self),
+                pnotify.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn GetChannelCount(&self, pnchannelcount: *mut UINT) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetChannelCount)(
+                windows_core::Interface::as_raw(self),
+                pnchannelcount as _,
+            )
+        }
+    }
+    pub unsafe fn SetMasterVolumeLevel(
+        &self,
+        fleveldb: f32,
+        pguideventcontext: LPCGUID,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetMasterVolumeLevel)(
+                windows_core::Interface::as_raw(self),
+                fleveldb,
+                pguideventcontext,
+            )
+        }
+    }
+    pub unsafe fn SetMasterVolumeLevelScalar(
+        &self,
+        flevel: f32,
+        pguideventcontext: LPCGUID,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetMasterVolumeLevelScalar)(
+                windows_core::Interface::as_raw(self),
+                flevel,
+                pguideventcontext,
+            )
+        }
+    }
+    pub unsafe fn GetMasterVolumeLevel(&self, pfleveldb: *mut f32) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetMasterVolumeLevel)(
+                windows_core::Interface::as_raw(self),
+                pfleveldb as _,
+            )
+        }
+    }
+    pub unsafe fn GetMasterVolumeLevelScalar(&self, pflevel: *mut f32) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetMasterVolumeLevelScalar)(
+                windows_core::Interface::as_raw(self),
+                pflevel as _,
+            )
+        }
+    }
+    pub unsafe fn SetChannelVolumeLevel(
+        &self,
+        nchannel: UINT,
+        fleveldb: f32,
+        pguideventcontext: LPCGUID,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetChannelVolumeLevel)(
+                windows_core::Interface::as_raw(self),
+                nchannel,
+                fleveldb,
+                pguideventcontext,
+            )
+        }
+    }
+    pub unsafe fn SetChannelVolumeLevelScalar(
+        &self,
+        nchannel: UINT,
+        flevel: f32,
+        pguideventcontext: LPCGUID,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetChannelVolumeLevelScalar)(
+                windows_core::Interface::as_raw(self),
+                nchannel,
+                flevel,
+                pguideventcontext,
+            )
+        }
+    }
+    pub unsafe fn GetChannelVolumeLevel(
+        &self,
+        nchannel: UINT,
+        pfleveldb: *mut f32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetChannelVolumeLevel)(
+                windows_core::Interface::as_raw(self),
+                nchannel,
+                pfleveldb as _,
+            )
+        }
+    }
+    pub unsafe fn GetChannelVolumeLevelScalar(
+        &self,
+        nchannel: UINT,
+        pflevel: *mut f32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetChannelVolumeLevelScalar)(
+                windows_core::Interface::as_raw(self),
+                nchannel,
+                pflevel as _,
+            )
+        }
+    }
+    pub unsafe fn SetMute(&self, bmute: bool, pguideventcontext: LPCGUID) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetMute)(
+                windows_core::Interface::as_raw(self),
+                bmute.into(),
+                pguideventcontext,
+            )
+        }
+    }
+    pub unsafe fn GetMute(&self, pbmute: *mut windows_core::BOOL) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetMute)(
+                windows_core::Interface::as_raw(self),
+                pbmute as _,
+            )
+        }
+    }
+    pub unsafe fn GetVolumeStepInfo(
+        &self,
+        pnstep: *mut UINT,
+        pnstepcount: *mut UINT,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetVolumeStepInfo)(
+                windows_core::Interface::as_raw(self),
+                pnstep as _,
+                pnstepcount as _,
+            )
+        }
+    }
+    pub unsafe fn VolumeStepUp(&self, pguideventcontext: LPCGUID) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).VolumeStepUp)(
+                windows_core::Interface::as_raw(self),
+                pguideventcontext,
+            )
+        }
+    }
+    pub unsafe fn VolumeStepDown(&self, pguideventcontext: LPCGUID) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).VolumeStepDown)(
+                windows_core::Interface::as_raw(self),
+                pguideventcontext,
+            )
+        }
+    }
+    pub unsafe fn QueryHardwareSupport(
+        &self,
+        pdwhardwaresupportmask: *mut DWORD,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).QueryHardwareSupport)(
+                windows_core::Interface::as_raw(self),
+                pdwhardwaresupportmask as _,
+            )
+        }
+    }
+    pub unsafe fn GetVolumeRange(
+        &self,
+        pflvolumemindb: *mut f32,
+        pflvolumemaxdb: *mut f32,
+        pflvolumeincrementdb: *mut f32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetVolumeRange)(
+                windows_core::Interface::as_raw(self),
+                pflvolumemindb as _,
+                pflvolumemaxdb as _,
+                pflvolumeincrementdb as _,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioEndpointVolume_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub RegisterControlChangeNotify: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub UnregisterControlChangeNotify: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetChannelCount:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut UINT) -> windows_core::HRESULT,
+    pub SetMasterVolumeLevel:
+        unsafe extern "system" fn(*mut core::ffi::c_void, f32, LPCGUID) -> windows_core::HRESULT,
+    pub SetMasterVolumeLevelScalar:
+        unsafe extern "system" fn(*mut core::ffi::c_void, f32, LPCGUID) -> windows_core::HRESULT,
+    pub GetMasterVolumeLevel:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut f32) -> windows_core::HRESULT,
+    pub GetMasterVolumeLevelScalar:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut f32) -> windows_core::HRESULT,
+    pub SetChannelVolumeLevel: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        UINT,
+        f32,
+        LPCGUID,
+    ) -> windows_core::HRESULT,
+    pub SetChannelVolumeLevelScalar: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        UINT,
+        f32,
+        LPCGUID,
+    ) -> windows_core::HRESULT,
+    pub GetChannelVolumeLevel:
+        unsafe extern "system" fn(*mut core::ffi::c_void, UINT, *mut f32) -> windows_core::HRESULT,
+    pub GetChannelVolumeLevelScalar:
+        unsafe extern "system" fn(*mut core::ffi::c_void, UINT, *mut f32) -> windows_core::HRESULT,
+    pub SetMute: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::BOOL,
+        LPCGUID,
+    ) -> windows_core::HRESULT,
+    pub GetMute: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT,
+    pub GetVolumeStepInfo: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut UINT,
+        *mut UINT,
+    ) -> windows_core::HRESULT,
+    pub VolumeStepUp:
+        unsafe extern "system" fn(*mut core::ffi::c_void, LPCGUID) -> windows_core::HRESULT,
+    pub VolumeStepDown:
+        unsafe extern "system" fn(*mut core::ffi::c_void, LPCGUID) -> windows_core::HRESULT,
+    pub QueryHardwareSupport:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut DWORD) -> windows_core::HRESULT,
+    pub GetVolumeRange: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut f32,
+        *mut f32,
+        *mut f32,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IAudioEndpointVolumeCallback,
+    IAudioEndpointVolumeCallback_Vtbl,
+    0x657804fa_d6ad_4496_8a60_352752af4f89
+);
+windows_core::imp::interface_hierarchy!(IAudioEndpointVolumeCallback, windows_core::IUnknown);
+impl IAudioEndpointVolumeCallback {
+    pub unsafe fn OnNotify(
+        &self,
+        pnotify: PAUDIO_VOLUME_NOTIFICATION_DATA,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).OnNotify)(
+                windows_core::Interface::as_raw(self),
+                pnotify as _,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IAudioEndpointVolumeCallback_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub OnNotify: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        PAUDIO_VOLUME_NOTIFICATION_DATA,
+    ) -> windows_core::HRESULT,
+}
+pub trait IAudioEndpointVolumeCallback_Impl: windows_core::IUnknownImpl {
+    fn OnNotify(&self, pnotify: PAUDIO_VOLUME_NOTIFICATION_DATA) -> windows_core::HRESULT;
+}
+impl IAudioEndpointVolumeCallback_Vtbl {
+    pub const fn new<Identity: IAudioEndpointVolumeCallback_Impl, const OFFSET: isize>() -> Self {
+        unsafe extern "system" fn OnNotify<
+            Identity: IAudioEndpointVolumeCallback_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            pnotify: PAUDIO_VOLUME_NOTIFICATION_DATA,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IAudioEndpointVolumeCallback_Impl::OnNotify(
+                    this,
+                    core::mem::transmute_copy(&pnotify),
+                )
+            }
+        }
+        Self {
+            base__: windows_core::IUnknown_Vtbl::new::<Identity, OFFSET>(),
+            OnNotify: OnNotify::<Identity, OFFSET>,
+        }
+    }
+    pub fn matches(iid: &windows_core::GUID) -> bool {
+        iid == &<IAudioEndpointVolumeCallback as windows_core::Interface>::IID
+    }
+}
+impl windows_core::RuntimeName for IAudioEndpointVolumeCallback {}
 windows_core::imp::define_interface!(
     IAudioMeterInformation,
     IAudioMeterInformation_Vtbl,
@@ -3647,6 +3991,7 @@ pub struct OVERLAPPED_0_0 {
     pub Offset: DWORD,
     pub OffsetHigh: DWORD,
 }
+pub type PAUDIO_VOLUME_NOTIFICATION_DATA = *mut AUDIO_VOLUME_NOTIFICATION_DATA;
 pub const PKEY_AudioEngine_DeviceFormat: PROPERTYKEY = PROPERTYKEY {
     fmtid: windows_core::GUID::from_u128(0xf19f064d_082c_4e27_bc73_6882a1bb8e4c),
     pid: 0,

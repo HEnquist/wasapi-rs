@@ -24,12 +24,12 @@ use crate::bindings::{
     ENDPOINT_HARDWARE_SUPPORT_VOLUME, ERole, FALSE, HANDLE, IAcousticEchoCancellationControl,
     IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
     IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
-    IAudioClient2, IAudioClient3, IAudioClock, IAudioEffectsManager, IAudioMeterInformation,
-    IAudioRenderClient, IAudioSessionControl, IAudioSessionControl2, IAudioSessionEnumerator,
-    IAudioSessionEvents, IAudioSessionManager, IAudioSessionManager2, IMMDevice,
-    IMMDeviceCollection, IMMDeviceEnumerator, IMMEndpoint, IMMNotificationClient,
-    MMDeviceEnumerator, PKEY_AudioEngine_DeviceFormat, PKEY_Device_DeviceDesc,
-    PKEY_Device_FriendlyName, PKEY_DeviceInterface_FriendlyName,
+    IAudioClient2, IAudioClient3, IAudioClock, IAudioEffectsManager, IAudioEndpointVolume,
+    IAudioEndpointVolumeCallback, IAudioMeterInformation, IAudioRenderClient, IAudioSessionControl,
+    IAudioSessionControl2, IAudioSessionEnumerator, IAudioSessionEvents, IAudioSessionManager,
+    IAudioSessionManager2, IMMDevice, IMMDeviceCollection, IMMDeviceEnumerator, IMMEndpoint,
+    IMMNotificationClient, MMDeviceEnumerator, PKEY_AudioEngine_DeviceFormat,
+    PKEY_Device_DeviceDesc, PKEY_Device_FriendlyName, PKEY_DeviceInterface_FriendlyName,
     PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, PROPERTYKEY, PROPVARIANT, PropVariantClear,
     PropVariantToStringAlloc, S_OK, STGM_READ, StringFromIID,
@@ -52,8 +52,8 @@ use windows_core::{
 };
 
 use crate::{
-    AudioSessionEvents, DeviceEventCallbacks, EventCallbacks, NotificationClient, WasapiError,
-    WaveFormat, make_channelmasks,
+    AudioSessionEvents, DeviceEventCallbacks, EndpointVolumeCallback, EventCallbacks,
+    NotificationClient, WasapiError, WaveFormat, make_channelmasks,
 };
 
 pub(crate) type WasapiRes<T> = Result<T, WasapiError>;
@@ -412,8 +412,9 @@ pub fn calculate_period_100ns(frames: i64, samplerate: i64) -> i64 {
 // `AudioClient::from_raw`, and their safety contracts require it to be agile,
 // together with everything it hands out.
 //
-// `EventRegistration` and `DeviceEventRegistration` also hold the callback object of the
-// crate. `#[implement]` makes it agile, and requires it to be `Send` and `Sync`.
+// `EventRegistration`, `DeviceEventRegistration` and `EndpointVolumeRegistration` also hold
+// the callback object of the crate. `#[implement]` makes it agile, and requires it to be
+// `Send` and `Sync`.
 //
 // `PendingActivation` holds an `IActivateAudioInterfaceAsyncOperation`, which is agile too.
 //
@@ -441,6 +442,10 @@ unsafe impl Send for EventRegistration {}
 unsafe impl Sync for EventRegistration {}
 unsafe impl Send for AudioMeterInformation {}
 unsafe impl Sync for AudioMeterInformation {}
+unsafe impl Send for AudioEndpointVolume {}
+unsafe impl Sync for AudioEndpointVolume {}
+unsafe impl Send for EndpointVolumeRegistration {}
+unsafe impl Sync for EndpointVolumeRegistration {}
 unsafe impl Send for AudioEffectsManager {}
 unsafe impl Sync for AudioEffectsManager {}
 unsafe impl Send for AcousticEchoCancellationControl {}
@@ -800,6 +805,15 @@ impl Device {
                 .Activate::<IAudioMeterInformation>(CLSCTX_ALL, None)?
         };
         Ok(AudioMeterInformation { meter })
+    }
+
+    /// Get the [AudioEndpointVolume] for controlling the volume of this device.
+    pub fn get_audioendpointvolume(&self) -> WasapiRes<AudioEndpointVolume> {
+        let volume = unsafe {
+            self.device
+                .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)?
+        };
+        Ok(AudioEndpointVolume { volume })
     }
 
     /// Read state from an `IMMDevice`
@@ -2644,6 +2658,109 @@ impl HardwareSupport {
             mute: mask & ENDPOINT_HARDWARE_SUPPORT_MUTE > 0,
             meter: mask & ENDPOINT_HARDWARE_SUPPORT_METER > 0,
         }
+    }
+}
+
+/// Struct wrapping an [IAudioEndpointVolume](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nn-endpointvolume-iaudioendpointvolume).
+///
+/// This is the volume of the device itself, shared by everything that uses it.
+/// On a device without hardware volume it has no effect on exclusive mode streams,
+/// see [AudioMeterInformation::query_hardware_support].
+#[derive(Debug)]
+pub struct AudioEndpointVolume {
+    volume: IAudioEndpointVolume,
+}
+
+impl AudioEndpointVolume {
+    /// Get the volume range, as the minimum, maximum and step size in dB.
+    pub fn get_volume_range(&self) -> WasapiRes<(f32, f32, f32)> {
+        let (mut min, mut max, mut step) = (0.0, 0.0, 0.0);
+        unsafe {
+            self.volume
+                .GetVolumeRange(&mut min, &mut max, &mut step)
+                .ok()?
+        };
+        Ok((min, max, step))
+    }
+
+    /// Get the master volume level in dB.
+    pub fn get_master_volume_level(&self) -> WasapiRes<f32> {
+        Ok(out(|p| unsafe { self.volume.GetMasterVolumeLevel(p) })?)
+    }
+
+    /// Set the master volume level in dB.
+    /// A level outside of the range from [AudioEndpointVolume::get_volume_range] gives an error.
+    ///
+    /// The `context` is passed on to the registered callbacks,
+    /// where it can be used to tell the changes made by the application from others.
+    /// `None` reaches them as a null GUID.
+    pub fn set_master_volume_level(&self, level: f32, context: Option<GUID>) -> WasapiRes<()> {
+        let context = context.as_ref().map_or(ptr::null(), ptr::from_ref);
+        unsafe { self.volume.SetMasterVolumeLevel(level, context).ok()? };
+        Ok(())
+    }
+
+    /// Get the master volume level as a value between 0.0 and 1.0.
+    /// This is the position on an audio-tapered curve, not a gain.
+    pub fn get_master_volume_level_scalar(&self) -> WasapiRes<f32> {
+        Ok(out(|p| unsafe {
+            self.volume.GetMasterVolumeLevelScalar(p)
+        })?)
+    }
+
+    /// Get the mute state.
+    pub fn get_mute(&self) -> WasapiRes<bool> {
+        Ok(out(|p| unsafe { self.volume.GetMute(p) })?.as_bool())
+    }
+
+    /// Set the mute state.
+    /// The `context` works as for [AudioEndpointVolume::set_master_volume_level].
+    pub fn set_mute(&self, mute: bool, context: Option<GUID>) -> WasapiRes<()> {
+        let context = context.as_ref().map_or(ptr::null(), ptr::from_ref);
+        unsafe { self.volume.SetMute(mute, context).ok()? };
+        Ok(())
+    }
+
+    /// Register to receive notifications when the volume or mute state changes.
+    /// The parameters of the callback are the new volume as a value between 0.0 and 1.0,
+    /// the new mute state, and the event context of the change.
+    ///
+    /// Returns an [EndpointVolumeRegistration] struct.
+    /// The notifications are unregistered when this struct is dropped.
+    ///
+    /// The callback is called from a thread owned by the Windows audio system.
+    /// It should return quickly, and must not drop the [EndpointVolumeRegistration]
+    /// or the [AudioEndpointVolume], since that can deadlock.
+    pub fn register_change_notification(
+        &self,
+        callback: impl Fn(f32, bool, GUID) + 'static + Sync + Send,
+    ) -> WasapiRes<EndpointVolumeRegistration> {
+        let callback: IAudioEndpointVolumeCallback = EndpointVolumeCallback::new(callback).into();
+
+        match unsafe { self.volume.RegisterControlChangeNotify(&callback).ok() } {
+            Ok(()) => Ok(EndpointVolumeRegistration {
+                callback,
+                volume: self.volume.clone(),
+            }),
+            Err(err) => Err(WasapiError::RegisterNotifications(err)),
+        }
+    }
+}
+
+/// Struct for keeping track of the registered endpoint volume notifications.
+#[derive(Debug)]
+pub struct EndpointVolumeRegistration {
+    callback: IAudioEndpointVolumeCallback,
+    volume: IAudioEndpointVolume,
+}
+
+impl Drop for EndpointVolumeRegistration {
+    fn drop(&mut self) {
+        let _ = unsafe {
+            self.volume
+                .UnregisterControlChangeNotify(&self.callback)
+                .ok()
+        };
     }
 }
 

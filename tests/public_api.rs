@@ -362,6 +362,8 @@ fn agile_wrappers_are_send_and_sync() {
     send_and_sync::<AudioSessionControl>();
     send_and_sync::<EventRegistration>();
     send_and_sync::<AudioMeterInformation>();
+    send_and_sync::<AudioEndpointVolume>();
+    send_and_sync::<EndpointVolumeRegistration>();
     send_and_sync::<AudioEffectsManager>();
     send_and_sync::<AcousticEchoCancellationControl>();
     send_and_sync::<Handle>();

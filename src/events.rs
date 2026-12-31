@@ -4,12 +4,13 @@ use std::string::FromUtf16Error;
 use windows_core::{GUID, HRESULT, PCWSTR, implement};
 
 use crate::bindings::{
-    AudioSessionDisconnectReason, AudioSessionState, AudioSessionStateActive,
-    AudioSessionStateExpired, AudioSessionStateInactive, DisconnectReasonDeviceRemoval,
-    DisconnectReasonExclusiveModeOverride, DisconnectReasonFormatChanged,
-    DisconnectReasonServerShutdown, DisconnectReasonSessionDisconnected,
-    DisconnectReasonSessionLogoff, EDataFlow, ERole, IAudioSessionEvents, IAudioSessionEvents_Impl,
-    IMMNotificationClient, IMMNotificationClient_Impl, PROPERTYKEY, S_OK,
+    AUDIO_VOLUME_NOTIFICATION_DATA, AudioSessionDisconnectReason, AudioSessionState,
+    AudioSessionStateActive, AudioSessionStateExpired, AudioSessionStateInactive,
+    DisconnectReasonDeviceRemoval, DisconnectReasonExclusiveModeOverride,
+    DisconnectReasonFormatChanged, DisconnectReasonServerShutdown,
+    DisconnectReasonSessionDisconnected, DisconnectReasonSessionLogoff, EDataFlow, ERole,
+    IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl, IAudioSessionEvents,
+    IAudioSessionEvents_Impl, IMMNotificationClient, IMMNotificationClient_Impl, PROPERTYKEY, S_OK,
 };
 
 use crate::{DeviceState, Direction, Role, SessionState};
@@ -570,6 +571,36 @@ impl IMMNotificationClient_Impl for NotificationClient_Impl {
     }
 }
 
+/// Wrapper for [IAudioEndpointVolumeCallback](https://learn.microsoft.com/en-us/windows/win32/api/endpointvolume/nn-endpointvolume-iaudioendpointvolumecallback).
+#[implement(IAudioEndpointVolumeCallback)]
+pub(crate) struct EndpointVolumeCallback {
+    callback: Box<dyn Fn(f32, bool, GUID) + Send + Sync>,
+}
+
+impl EndpointVolumeCallback {
+    /// Create a new [EndpointVolumeCallback] instance.
+    pub fn new(callback: impl Fn(f32, bool, GUID) + 'static + Sync + Send) -> Self {
+        Self {
+            callback: Box::new(callback),
+        }
+    }
+}
+
+impl IAudioEndpointVolumeCallback_Impl for EndpointVolumeCallback_Impl {
+    fn OnNotify(&self, pnotify: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> HRESULT {
+        // SAFETY: the pointer is null or valid for the duration of the call.
+        // Only the fixed fields are read, not the channel volumes that follow the struct.
+        let Some(data) = (unsafe { pnotify.as_ref() }) else {
+            warn!("OnNotify: received null notification data");
+            return S_OK;
+        };
+        let (volume, mute) = (data.fMasterVolume, data.bMuted.as_bool());
+        trace!("New endpoint volume: {volume}, mute: {mute}");
+        (self.callback)(volume, mute, data.guidEventContext);
+        S_OK
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -795,6 +826,33 @@ mod tests {
                 format!("channel 1 0.5 {context:?}"),
             ]
         );
+    }
+
+    #[test]
+    fn endpoint_volume_changes_reach_the_callback() {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let changes = log.clone();
+        let client: IAudioEndpointVolumeCallback =
+            EndpointVolumeCallback::new(move |volume, mute, context| {
+                changes.lock().unwrap().push((volume, mute, context))
+            })
+            .into();
+        let context = GUID::from_u128(1);
+        let mut data = AUDIO_VOLUME_NOTIFICATION_DATA {
+            guidEventContext: context,
+            bMuted: true.into(),
+            fMasterVolume: 0.5,
+            nChannels: 1,
+            afChannelVolumes: [0.25],
+        };
+
+        unsafe {
+            client.OnNotify(&mut data).unwrap();
+            // Always has data, but must not dereference a null pointer if one arrives anyway.
+            client.OnNotify(std::ptr::null_mut()).unwrap();
+        }
+
+        assert_eq!(*log.lock().unwrap(), vec![(0.5, true, context)]);
     }
 
     /// A client with no callbacks set should accept every notification.

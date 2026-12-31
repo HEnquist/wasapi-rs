@@ -31,6 +31,7 @@ fn main() {
         .implements([
             "Windows.Win32.IAudioSessionEvents",
             "Windows.Win32.IMMNotificationClient",
+            "Windows.Win32.IAudioEndpointVolumeCallback",
             "Windows.Win32.IActivateAudioInterfaceCompletionHandler",
         ])
         .write();

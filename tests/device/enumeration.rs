@@ -174,6 +174,34 @@ fn notification_registration_round_trip() {
     drop(register());
 }
 
+/// The endpoint volume can be read, and registering for its changes is clean.
+///
+/// The volume is never set, since the tests run on whatever machine hosts them.
+#[test]
+fn endpoint_volume_reads_and_registers() {
+    let Some(fx) = support::fixture() else { return };
+    for device in [&fx.cable.render, &fx.cable.capture] {
+        let volume = device.get_audioendpointvolume().unwrap();
+        let (min, max, step) = volume.get_volume_range().unwrap();
+        let level = volume.get_master_volume_level().unwrap();
+        let scalar = volume.get_master_volume_level_scalar().unwrap();
+        let mute = volume.get_mute().unwrap();
+        println!(
+            "{}: {level} dB, scalar {scalar}, mute {mute}, range {min} to {max} dB, step {step} dB",
+            support::describe(device)
+        );
+        assert!((min..=max).contains(&level));
+        assert!((0.0..=1.0).contains(&scalar));
+
+        let register = || volume.register_change_notification(|_, _, _| ()).unwrap();
+        let (first, second) = (register(), register());
+        drop(first);
+        drop(volume);
+        // The registration keeps the endpoint volume alive.
+        drop(second);
+    }
+}
+
 /// The device meter reports one peak value per metered channel.
 ///
 /// `get_channels_peak_values` sizes the output by the channel count itself, rather
