@@ -3,7 +3,7 @@
 // These exist so that a caller can reach what the crate does not wrap, with whatever
 // Windows bindings it uses itself. The tests are about the crate's side of that: a
 // pointer handed out can be wrapped again, the wrapper holds a reference of its own,
-// the interface is looked up rather than assumed, a service the crate does not wrap
+// the interface is looked up rather than assumed, a service
 // can be activated through the device, a newer interface version can be reached
 // from the client, and the event handle works in a wait on several handles at once. The caller's side uses the bindings in tests/device/bindings.rs.
 
@@ -16,11 +16,9 @@ use std::os::windows::io::AsRawHandle;
 use wasapi::*;
 use windows_core::{Interface, PCWSTR};
 
-/// An endpoint service the crate does not wrap can be activated through the device.
+/// An endpoint service can be activated through the device.
 ///
-/// `IAudioEndpointVolume` is the case the accessor was added for: nothing in the
-/// crate reaches it, while `HardwareSupport::volume` reports that the endpoint has
-/// it. The volume is only read here, never set, since the tests run against whatever
+/// The volume is only read here, never set, since the tests run against whatever
 /// machine happens to host them.
 #[test]
 fn endpoint_volume_through_as_raw() {

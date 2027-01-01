@@ -16,7 +16,7 @@ FACILITY_WIN32
 // Reaching a newer interface version from a client.
 IAudioClient3
 
-// Activating an endpoint service the crate does not wrap.
+// Activating an endpoint service through the raw device.
 IMMDevice
 IAudioEndpointVolume
 CLSCTX_ALL

@@ -21,6 +21,7 @@ The following is a selection of the functionality currently available in the lib
 - Loopback capture
 - Streams on the default device that follow it when the default changes (automatic stream routing)
 - Notifications for volume change, device disconnect etc
+- Reading, setting and watching the volume and mute state of a device
 - Notifications when devices are added or removed, or when the default device changes
 - Named audio sessions: one volume mixer entry per stream, with a display name and icon of its own
 - Probing of the sample rates, channel counts and formats a device supports in exclusive mode
