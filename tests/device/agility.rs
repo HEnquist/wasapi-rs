@@ -16,6 +16,7 @@
 //   the crate's own, and windows-core makes `#[implement]` objects agile.
 
 use crate::activation::{Handler, interface_path};
+use crate::bindings::ISimpleAudioVolume;
 use crate::bindings::{
     ActivateAudioInterfaceAsync, CLSCTX_ALL, CoCreateInstance,
     IActivateAudioInterfaceCompletionHandler, IAgileObject, IAudioCaptureClient, IAudioClient,
@@ -127,6 +128,17 @@ fn session_control_is_agile() {
     };
     let control = unsafe { client.GetService::<IAudioSessionControl>() }.unwrap();
     assert!(agility(&control).is_some());
+}
+
+#[test]
+fn simple_volume_is_agile() {
+    let Some(fx) = support::fixture() else { return };
+    let Some(client) = opened(&fx.cable.render, Direction::Render) else {
+        return;
+    };
+    let control = unsafe { client.GetService::<IAudioSessionControl>() }.unwrap();
+    let volume: ISimpleAudioVolume = control.cast().unwrap();
+    assert!(agility(&volume).is_some());
 }
 
 #[test]
