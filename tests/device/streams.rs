@@ -15,6 +15,7 @@
 // audio again for every assertion.
 
 use crate::support::{self, RUN_TIME};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wasapi::*;
 
@@ -445,6 +446,34 @@ fn session_volume_round_trips() {
     volume.set_mute(true, None).unwrap();
     assert_eq!(volume.get_master_volume().unwrap(), 0.5);
     assert!(volume.get_mute().unwrap());
+}
+
+/// The event context given to the volume setters reaches the session callback.
+#[test]
+fn session_volume_context_reaches_the_callback() {
+    let Some(fx) = support::fixture() else { return };
+    let client = open_in_session(&fx, &GUID::from_u128(rand::random()));
+    let control = client.get_audiosessioncontrol().unwrap();
+    let volume = control.get_simpleaudiovolume().unwrap();
+
+    let (tx, rx) = mpsc::channel();
+    let mut callbacks = EventCallbacks::new();
+    callbacks.set_simple_volume_callback(move |level, mute, context| {
+        let _ = tx.send((level, mute, context));
+    });
+    let _registration = control.register_session_notification(callbacks).unwrap();
+    let next = || rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let (first, second) = (
+        GUID::from_u128(rand::random()),
+        GUID::from_u128(rand::random()),
+    );
+    volume.set_master_volume(0.5, Some(first)).unwrap();
+    assert_eq!(next(), (0.5, false, first));
+    volume.set_mute(true, Some(second)).unwrap();
+    assert_eq!(next(), (0.5, true, second));
+    volume.set_mute(false, None).unwrap();
+    assert_eq!(next(), (0.5, false, GUID::zeroed()));
 }
 
 /// The icon path round trips through the session, like the display name.
