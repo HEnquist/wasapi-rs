@@ -23,6 +23,7 @@ The following is a selection of the functionality currently available in the lib
 - Notifications for volume change, device disconnect etc
 - Notifications when devices are added or removed, or when the default device changes
 - Named audio sessions: one volume mixer entry per stream, with a display name and icon of its own
+- Reading and setting the volume and mute state of a session
 - Probing of the sample rates, channel counts and formats a device supports in exclusive mode
 - Reading the capabilities that a driver declares for a device
 - Opening a device found through WinRT device enumeration by its WinRT device id,

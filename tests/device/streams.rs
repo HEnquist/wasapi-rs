@@ -434,6 +434,19 @@ fn session_enumerator_agrees_with_iterator() {
     assert_eq!(by_index, by_iterator);
 }
 
+/// The volume and mute state round trip through the session.
+#[test]
+fn session_volume_round_trips() {
+    let Some(fx) = support::fixture() else { return };
+    let client = open_in_session(&fx, &GUID::from_u128(rand::random()));
+    let control = client.get_audiosessioncontrol().unwrap();
+    let volume = control.get_simpleaudiovolume().unwrap();
+    volume.set_master_volume(0.5, None).unwrap();
+    volume.set_mute(true, None).unwrap();
+    assert_eq!(volume.get_master_volume().unwrap(), 0.5);
+    assert!(volume.get_mute().unwrap());
+}
+
 /// The icon path round trips through the session, like the display name.
 #[test]
 fn icon_path_round_trips() {

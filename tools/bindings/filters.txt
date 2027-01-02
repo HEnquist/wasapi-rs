@@ -132,6 +132,7 @@ IAudioSessionEnumerator
 IAudioSessionEvents
 IAudioSessionManager
 IAudioSessionManager2
+ISimpleAudioVolume
 AudioSessionStateActive
 AudioSessionStateExpired
 AudioSessionStateInactive

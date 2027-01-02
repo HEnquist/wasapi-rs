@@ -3409,13 +3409,62 @@ windows_core::imp::define_interface!(
     0x87ce5498_68d6_44e5_9215_6da47ef883d8
 );
 windows_core::imp::interface_hierarchy!(ISimpleAudioVolume, windows_core::IUnknown);
+impl ISimpleAudioVolume {
+    pub unsafe fn SetMasterVolume(
+        &self,
+        flevel: f32,
+        eventcontext: LPCGUID,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetMasterVolume)(
+                windows_core::Interface::as_raw(self),
+                flevel,
+                eventcontext,
+            )
+        }
+    }
+    pub unsafe fn GetMasterVolume(&self, pflevel: *mut f32) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetMasterVolume)(
+                windows_core::Interface::as_raw(self),
+                pflevel as _,
+            )
+        }
+    }
+    pub unsafe fn SetMute(&self, bmute: bool, eventcontext: LPCGUID) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetMute)(
+                windows_core::Interface::as_raw(self),
+                bmute.into(),
+                eventcontext,
+            )
+        }
+    }
+    pub unsafe fn GetMute(&self, pbmute: *mut windows_core::BOOL) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetMute)(
+                windows_core::Interface::as_raw(self),
+                pbmute as _,
+            )
+        }
+    }
+}
 #[repr(C)]
 pub struct ISimpleAudioVolume_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
-    SetMasterVolume: usize,
-    GetMasterVolume: usize,
-    SetMute: usize,
-    GetMute: usize,
+    pub SetMasterVolume:
+        unsafe extern "system" fn(*mut core::ffi::c_void, f32, LPCGUID) -> windows_core::HRESULT,
+    pub GetMasterVolume:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut f32) -> windows_core::HRESULT,
+    pub SetMute: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::BOOL,
+        LPCGUID,
+    ) -> windows_core::HRESULT,
+    pub GetMute: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
     IStorage,

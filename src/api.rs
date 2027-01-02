@@ -1,3 +1,4 @@
+use crate::bindings::ISimpleAudioVolume;
 use crate::bindings::{
     AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY, AUDCLNT_BUFFERFLAGS_SILENT,
     AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED,
@@ -437,6 +438,8 @@ unsafe impl Send for AudioSessionEnumerator {}
 unsafe impl Sync for AudioSessionEnumerator {}
 unsafe impl Send for AudioSessionControl {}
 unsafe impl Sync for AudioSessionControl {}
+unsafe impl Send for SimpleAudioVolume {}
+unsafe impl Sync for SimpleAudioVolume {}
 unsafe impl Send for EventRegistration {}
 unsafe impl Sync for EventRegistration {}
 unsafe impl Send for AudioMeterInformation {}
@@ -2578,6 +2581,52 @@ impl AudioSessionControl {
         let meter: IAudioMeterInformation = self.control.cast()?;
 
         Ok(AudioMeterInformation { meter })
+    }
+
+    /// Get the [SimpleAudioVolume] for controlling the volume of this session.
+    pub fn get_simpleaudiovolume(&self) -> WasapiRes<SimpleAudioVolume> {
+        let volume: ISimpleAudioVolume = self.control.cast()?;
+
+        Ok(SimpleAudioVolume { volume })
+    }
+}
+
+/// Struct wrapping an [ISimpleAudioVolume](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nn-audioclient-isimpleaudiovolume).
+///
+/// This is the volume of a session, and only applies to shared mode streams.
+#[derive(Debug)]
+pub struct SimpleAudioVolume {
+    volume: ISimpleAudioVolume,
+}
+
+impl SimpleAudioVolume {
+    /// Get the master volume, as a value between 0.0 and 1.0.
+    pub fn get_master_volume(&self) -> WasapiRes<f32> {
+        Ok(out(|p| unsafe { self.volume.GetMasterVolume(p) })?)
+    }
+
+    /// Set the master volume, as a value between 0.0 and 1.0.
+    ///
+    /// The `context` is passed on to the registered session callbacks,
+    /// see [EventCallbacks::set_simple_volume_callback].
+    /// `None` reaches them as a null GUID.
+    pub fn set_master_volume(&self, level: f32, context: Option<GUID>) -> WasapiRes<()> {
+        let context = context.as_ref().map_or(ptr::null(), ptr::from_ref);
+        unsafe { self.volume.SetMasterVolume(level, context).ok()? };
+        Ok(())
+    }
+
+    /// Get the mute state.
+    pub fn get_mute(&self) -> WasapiRes<bool> {
+        Ok(out(|p| unsafe { self.volume.GetMute(p) })?.as_bool())
+    }
+
+    /// Set the mute state.
+    /// The `context` works as for [SimpleAudioVolume::set_master_volume].
+    pub fn set_mute(&self, mute: bool, context: Option<GUID>) -> WasapiRes<()> {
+        let context = context.as_ref().map_or(ptr::null(), ptr::from_ref);
+        unsafe { self.volume.SetMute(mute, context).ok()? };
+        Ok(())
     }
 }
 
